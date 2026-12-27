@@ -175,14 +175,15 @@ def patch_event(cal, ev_id, **fields):
 
 
 def state(ev):
-    m = re.match(r"\s*([A-Z]+)\b", ev.get("summary", ""))
-    return m.group(1) if m else ""
+    # Case-insensitive, so "Approved" or "approved" counts the same as "APPROVED".
+    m = re.match(r"\s*([A-Za-z]+)\b", ev.get("summary", ""))
+    return m.group(1).upper() if m else ""
 
 
 def set_state(cal, ev, new, extra_desc=None):
     """Title format: STATE [progress] | Channel | Title. Everything before the first ' | ' is replaced."""
     summ = ev.get("summary", "")
-    rest = summ.split(" | ", 1)[1] if " | " in summ else re.sub(r"^\s*[A-Z]+\s*", "", summ)
+    rest = summ.split(" | ", 1)[1] if " | " in summ else re.sub(r"^\s*[A-Za-z]+\s*", "", summ)
     fields = {"summary": f"{new} | {rest}"}
     if extra_desc is not None:
         fields["description"] = extra_desc
