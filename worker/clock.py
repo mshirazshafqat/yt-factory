@@ -74,14 +74,14 @@ def calendar_tick(C, cal, now):
            if C.state(e) == "APPROVED"]
     if due and t - last["publish"] > 240:
         log(f"{len(due)} approved post(s) due")
-        if dispatch("publish.yml"):
-            last["publish"] = t
+        dispatch("publish.yml")
+        last["publish"] = t
     queued = [e for e in C.events(cal, now.isoformat(), (now + dt.timedelta(days=3)).isoformat())
               if C.state(e) == "QUEUED" and (C.spec(e) or {}).get("channel") == "terra"]
     if queued and t - last["produce"] > 1800:
         log(f"{len(queued)} Terra post(s) queued")
-        if dispatch("produce.yml"):
-            last["produce"] = t
+        dispatch("produce.yml")
+        last["produce"] = t
 
 
 def alive(job):
