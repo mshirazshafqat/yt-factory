@@ -1,0 +1,17 @@
+name: check-setup
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tools/check_setup.py", ".github/workflows/check-setup.yml"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check_setup.py
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}
+          YT_REFRESH_TOKEN_TERRA: ${{ secrets.YT_REFRESH_TOKEN_TERRA }}
