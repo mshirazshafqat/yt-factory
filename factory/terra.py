@@ -1,0 +1,246 @@
+"""Terra Drift producer: licensed footage + layered nature sound -> 10-15 minute 1080p video.
+Follows SOP 10. Logs print counts and PASS/FAIL only."""
+import csv, io, json, math, os, random, re, subprocess, urllib.parse
+from .common import get, download, log, ApiError
+
+FONT = os.path.join(os.path.dirname(__file__), "..", "assets", "fonts", "space-grotesk-700.ttf")
+BANNED_TAGS = {"people", "person", "man", "woman", "girl", "boy", "child", "couple", "text", "logo", "city", "car", "traffic", "selfie", "model"}
+OK_LICENCES = ("cc0", "public domain", "cc by 4.0", "cc by 3.0", "cc by 2.5", "cc by 2.0", "pd")
+W, H, FPS = 1920, 1080, 30
+XF = 2.5  # cross-dissolve seconds
+
+
+def sh(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode != 0:
+        raise RuntimeError(f"command failed: {cmd[0]} (exit {r.returncode})")
+    return r.stdout + r.stderr
+
+
+def probe_duration(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], capture_output=True, text=True).stdout
+    try:
+        return float(out.strip())
+    except ValueError:
+        return 0.0
+
+
+# ---------- footage ----------
+def pixabay_hits(query, key):
+    url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode({"key": key, "q": query, "per_page": 50, "safesearch": "true", "order": "popular"})
+    return json.loads(get(url)).get("hits", [])
+
+
+def pick_footage(sp, work, key):
+    seen, picked = set(), []
+    exclude = BANNED_TAGS | set(sp.get("footage_exclude", []))
+    target = sp["duration_s"]
+    for q in sp["footage_queries"]:
+        for h in pixabay_hits(q, key):
+            tags = {t.strip().lower() for t in h.get("tags", "").split(",")}
+            words = set(" ".join(tags).split())
+            if h["id"] in seen or (words & exclude) or h.get("duration", 0) < 8:
+                continue
+            v = h["videos"].get("large") or {}
+            if v.get("width", 0) < 1920 or not v.get("url"):
+                continue
+            seen.add(h["id"])
+            picked.append({"id": h["id"], "url": v["url"], "dur": h["duration"], "user": h.get("user", ""), "page": h.get("pageURL", ""), "query": q})
+    random.Random(sp["slug"]).shuffle(picked)
+    # take clips until the planned runtime is covered (each shot max 40 s)
+    plan, total = [], 0.0
+    for c in picked:
+        shot = min(c["dur"], 40)
+        plan.append(dict(c, shot=shot))
+        total += shot - XF
+        if total >= target + 10:
+            break
+    if total < target:
+        raise RuntimeError(f"not enough footage: {len(plan)} clips cover {int(total)} s of {target} s")
+    log(f"INFO  footage: {len(plan)} clips from {len(seen)} candidates")
+    return plan
+
+
+def normalise_clip(c, i, work, grade):
+    raw = download(c["url"], os.path.join(work, f"raw{i}.mp4"))
+    out = os.path.join(work, f"n{i:03d}.mp4")
+    g = grade or {}
+    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},"
+          f"eq=brightness={g.get('brightness', 0)}:saturation={g.get('saturation', 1)}:contrast={g.get('contrast', 1)},format=yuv420p")
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-t", str(c["shot"]), "-an", "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out])
+    os.remove(raw)
+    c["shot"] = probe_duration(out)
+    return out
+
+
+def join_with_dissolves(clips, durs, out):
+    if len(clips) == 1:
+        os.replace(clips[0], out); return
+    inputs = sum([["-i", c] for c in clips], [])
+    parts, last, offset = [], "[0:v]", 0.0
+    for i in range(1, len(clips)):
+        offset += durs[i - 1] - XF
+        lab = f"[v{i}]"
+        parts.append(f"{last}[{i}:v]xfade=transition=fade:duration={XF}:offset={offset:.3f}{lab}")
+        last = lab
+    sh(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(parts), "-map", last,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", out])
+
+
+# ---------- sound ----------
+def commons_audio(query):
+    params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 40,
+              "gsrsearch": f"{query} filetype:audio", "prop": "imageinfo", "iiprop": "url|extmetadata|size"}
+    data = json.loads(get("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)))
+    out = []
+    for p in (data.get("query", {}).get("pages", {}) or {}).values():
+        ii = (p.get("imageinfo") or [{}])[0]
+        em = ii.get("extmetadata", {})
+        lic = em.get("LicenseShortName", {}).get("value", "").lower()
+        if not lic or any(x in lic for x in ("sa", "nc", "nd", "gfdl")) or not any(lic.startswith(o) for o in OK_LICENCES):
+            continue
+        artist = re.sub(r"<[^>]+>", "", em.get("Artist", {}).get("value", "")).strip()
+        out.append({"title": p["title"], "url": ii.get("url"), "page": ii.get("descriptionurl"), "licence": em.get("LicenseShortName", {}).get("value", ""),
+                    "artist": artist or "Unknown", "size": ii.get("size", 0)})
+    return sorted(out, key=lambda x: -x["size"])
+
+
+def build_layer(layer, work, total, idx, used):
+    for cand in commons_audio(layer["query"]):
+        if cand["url"] in used:
+            continue
+        src = download(cand["url"], os.path.join(work, f"snd{idx}" + os.path.splitext(cand["url"])[1]))
+        d = probe_duration(src)
+        if d < layer.get("min_s", 30):
+            continue
+        used.add(cand["url"])
+        wav = os.path.join(work, f"snd{idx}.wav")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-ac", "2", "-ar", "48000", wav])
+        # loop with long crossfades so the joins cannot be heard
+        xf = min(6.0, d / 4)
+        copies = max(1, math.ceil((total + xf) / (d - xf)))
+        if copies == 1:
+            looped = wav
+        else:
+            inputs = sum([["-i", wav] for _ in range(copies)], [])
+            parts, last = [], "[0:a]"
+            for i in range(1, copies):
+                parts.append(f"{last}[{i}:a]acrossfade=d={xf}:c1=qsin:c2=qsin[a{i}]"); last = f"[a{i}]"
+            looped = os.path.join(work, f"loop{idx}.wav")
+            sh(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(parts), "-map", last, looped])
+        out = os.path.join(work, f"layer{idx}.wav")
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", looped, "-t", str(total), "-af", f"volume={layer.get('gain_db', 0)}dB", out])
+        return out, cand
+    raise RuntimeError(f"no licensed sound found for layer {idx}")
+
+
+def mix_sound(sp, work, total):
+    used, layers, credits = set(), [], []
+    for i, layer in enumerate(sp["sound_layers"]):
+        try:
+            path, cand = build_layer(layer, work, total, i, used)
+            layers.append(path); credits.append(cand)
+        except RuntimeError:
+            if i == 0:
+                raise
+            log(f"INFO  optional sound layer {i} skipped (no licensed match)")
+    inputs = sum([["-i", p] for p in layers], [])
+    mix = f"amix=inputs={len(layers)}:normalize=0," if len(layers) > 1 else ""
+    lo, tp = sp.get("lufs", -19), sp.get("true_peak", -3)
+    out = os.path.join(work, "sound.wav")
+    sh(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex",
+        f"{''.join(f'[{i}:a]' for i in range(len(layers)))}{mix}afade=t=in:d=5,afade=t=out:st={total - 10}:d=10,loudnorm=I={lo}:TP={tp}:LRA=7[a]",
+        "-map", "[a]", "-ar", "48000", out])
+    log(f"INFO  sound: {len(layers)} layers")
+    return out, credits
+
+
+# ---------- finishing ----------
+def finish(video, sound, sp, out):
+    txt = sp["overlay_text"].replace(":", r"\:").replace("'", "")
+    vf = (f"drawtext=fontfile={FONT}:text='{txt}':fontsize=64:fontcolor=white:alpha='if(lt(t,3.5),1,max(0,1-(t-3.5)/1.5))':"
+          f"x=(w-text_w)/2:y=h*0.78:shadowcolor=black@0.6:shadowx=2:shadowy=2,fade=t=in:d=2,fade=t=out:st={sp['_total'] - 10}:d=10")
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", sound, "-vf", vf, "-map", "0:v", "-map", "1:a",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest", out])
+
+
+def thumbnail(first_clip, sp, out):
+    from PIL import Image, ImageDraw, ImageFont, ImageEnhance
+    frame = out + ".png"
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", "4", "-i", first_clip, "-frames:v", "1", "-vf", "scale=1280:720", frame])
+    im = Image.open(frame).convert("RGB")
+    im = ImageEnhance.Brightness(im).enhance(1.12); im = ImageEnhance.Contrast(im).enhance(1.08)
+    d = ImageDraw.Draw(im)
+    lines = sp["thumb_text"].split("\n")
+    size = 150 if max(len(l) for l in lines) <= 11 else 115
+    f = ImageFont.truetype(FONT, size)
+    y = 720 - 60 - len(lines) * (size + 10)
+    for l in lines:
+        w = d.textlength(l, font=f)
+        d.text(((1280 - w) / 2, y), l, font=f, fill="white", stroke_width=8, stroke_fill="black")
+        y += size + 10
+    im.save(out, quality=90)
+    os.remove(frame)
+
+
+def qc(path, sp):
+    res = []
+    d = probe_duration(path)
+    res.append(("Duration 10:00-15:00", 600 <= d <= 900, f"{d:.0f} s"))
+    v = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", path], capture_output=True, text=True).stdout.strip()
+    res.append(("Resolution 1920x1080", v == "1920,1080", v))
+    bd = subprocess.run(["ffmpeg", "-i", path, "-vf", "blackdetect=d=0.5:pix_th=0.06", "-an", "-f", "null", "-"], capture_output=True, text=True).stderr
+    blacks = [float(x) for x in re.findall(r"black_start:([\d.]+)", bd)]
+    blacks = [b for b in blacks if 1.0 < b < d - 12]  # ignore planned fades
+    res.append(("No black gaps", not blacks, f"{len(blacks)} found"))
+    lo = subprocess.run(["ffmpeg", "-i", path, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+    I = re.findall(r"I:\s+(-?[\d.]+) LUFS", lo); P = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", lo)
+    I = float(I[-1]) if I else 0.0; P = float(P[-1]) if P else 0.0
+    res.append(("Loudness -20 to -18 LUFS", -20.5 <= I <= -17.5, f"{I:.1f} LUFS"))
+    res.append(("True peak at or below -2 dBTP", P <= -2.0, f"{P:.1f} dBTP"))
+    title = sp["title"]
+    res.append(("Title keyword first, max 60 chars", title.lower().startswith(sp["keyword"].lower()) and len(title) <= 60, f"{len(title)} chars"))
+    res.append(("1-3 hashtags", 1 <= len(sp["hashtags"]) <= 3, str(len(sp["hashtags"]))))
+    res.append(("Description starts with keyword", sp["description"][0].lower().startswith(sp["keyword"].lower()), ""))
+    return res
+
+
+def description_text(sp, footage, sounds):
+    lines = list(sp["description"]) + [""]
+    lines.append("Footage: Pixabay (" + ", ".join(sorted({c['user'] for c in footage if c['user']})[:12]) + ").")
+    for s in sounds:
+        lines.append(f"Sound: {s['title'].replace('File:', '')} by {s['artist']}, {s['licence']}, via Wikimedia Commons.")
+    lines += ["", "Made with 3D software and AI tools.", "", " ".join(sp["hashtags"])]
+    return "\n\n".join(l for l in lines if l is not None).replace("\n\n\n\n", "\n\n")
+
+
+def licences_csv(footage, sounds):
+    buf = io.StringIO(); w = csv.writer(buf)
+    w.writerow(["type", "source", "url", "creator", "licence"])
+    for c in footage:
+        w.writerow(["video", "Pixabay", c["page"], c["user"], "Pixabay Content License"])
+    for s in sounds:
+        w.writerow(["audio", "Wikimedia Commons", s["page"], s["artist"], s["licence"]])
+    return buf.getvalue()
+
+
+def produce(sp, work):
+    key = os.environ["PIXABAY_API_KEY"]
+    plan = pick_footage(sp, work, key)
+    clips = [normalise_clip(c, i, work, sp.get("grade")) for i, c in enumerate(plan)]
+    durs = [c["shot"] for c in plan]
+    total = sum(durs) - XF * (len(durs) - 1)
+    total = min(total, sp["duration_s"] + 30)
+    sp["_total"] = total
+    joined = os.path.join(work, "joined.mp4")
+    join_with_dissolves(clips, durs, joined)
+    sound, sounds = mix_sound(sp, work, total)
+    final = os.path.join(work, "final.mp4")
+    finish(joined, sound, sp, final)
+    thumb = os.path.join(work, "thumb.jpg")
+    thumbnail(clips[0], sp, thumb)
+    results = qc(final, sp)
+    return {"video": final, "thumb": thumb, "qc": results,
+            "description": description_text(sp, plan, sounds), "licences": licences_csv(plan, sounds)}

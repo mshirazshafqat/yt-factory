@@ -1,0 +1,24 @@
+name: produce
+on:
+  workflow_dispatch:
+    inputs:
+      only_channel: {description: "terra, ordinary or machine (blank = any)", required: false, default: ""}
+      max_jobs: {description: "videos to make this run", required: false, default: "1"}
+  schedule:
+    - cron: "7,37 * * * *"
+concurrency: {group: produce, cancel-in-progress: false}
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null && pip install -q pillow
+      - run: python3 -m factory.produce
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          ONLY_CHANNEL: ${{ inputs.only_channel }}
+          MAX_JOBS: ${{ inputs.max_jobs || '1' }}
