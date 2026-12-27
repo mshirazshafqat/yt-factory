@@ -24,5 +24,6 @@ for s in seeds:
     out[s] = rows
     time.sleep(0.3)
 json.dump(out, open("keywords.json", "w"), indent=1)
-print("KEYWORDS_JSON " + json.dumps(out))
+for k, v in out.items():
+    print("KW " + json.dumps([k, v]), flush=True)
 print("KEYWORDS_OK", sum(len(v) for v in out.values()))
