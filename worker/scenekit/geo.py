@@ -196,3 +196,74 @@ def text(S, name, body, mat, size=0.2, loc=(0, 0, 0), extrude=0.01, align="CENTE
     o.location = loc
     o.rotation_euler = (math.pi / 2, 0, 0)
     return o
+
+
+def impeller(S, name, blades, r_hub, r_tip, length, mat, axis="X", twist=35.0, thick=0.02, loc=(0, 0, 0), hub_mat=None, **kw):
+    """Fan / turbine / compressor wheel centred on its origin, spinning about axis.
+    Blades are thin curved plates from hub to tip, swept by `twist` degrees along the length."""
+    bm = bmesh.new()
+    g = bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=r_hub * 1.25, radius2=r_hub * 0.55, depth=length)
+    hub_faces = set(f for f in bm.faces)
+    nseg = 6
+    for b in range(blades):
+        base = 2 * math.pi * b / blades
+        rows = []
+        for k in range(nseg + 1):
+            u = k / nseg
+            z = -length / 2 + u * length
+            a = base + math.radians(twist) * u
+            rh = r_hub * (1.25 - 0.7 * u)
+            row = []
+            for rr, dt in ((rh, -thick), (r_tip, -thick), (r_tip, thick), (rh, thick)):
+                aa = a + dt / max(rr, 1e-3)
+                row.append(bm.verts.new((rr * math.cos(aa), rr * math.sin(aa), z)))
+            rows.append(row)
+        for k in range(nseg):
+            r0, r1 = rows[k], rows[k + 1]
+            for i in range(4):
+                bm.faces.new((r0[i], r0[(i + 1) % 4], r1[(i + 1) % 4], r1[i]))
+        bm.faces.new(list(reversed(rows[0])))
+        bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mats = [mat] + ([hub_mat] if hub_mat else [])
+    if hub_mat:
+        for f in bm.faces:
+            if f in hub_faces:
+                f.material_index = 1
+    _axis(bm, axis)
+    return _obj(S, name, bm, mats, smooth=False, loc=loc, **kw)
+
+
+def volute(S, name, r_min, r_max, tube, mat, cut_mat, axis="X", loc=(0, 0, 0), seg=64, rseg=24, outlet=0.6, **kw):
+    """Snail-shell housing (turbo turbine/compressor, pumps), cut in half to show the wheel.
+    The scroll grows from r_min to r_max and ends in a straight tangential outlet."""
+    bm = bmesh.new()
+    rings = []
+    for i in range(seg + 1):
+        u = i / seg
+        a = 2 * math.pi * u * 0.92
+        R = r_min + (r_max - r_min) * u
+        tr = tube * (0.45 + 0.55 * u)
+        c = Vector((R * math.cos(a), R * math.sin(a), 0))
+        radial = Vector((math.cos(a), math.sin(a), 0))
+        ring = []
+        for j in range(rseg + 1):
+            b = math.pi * j / rseg  # half section only (cutaway)
+            ring.append(bm.verts.new(c + radial * (tr * math.cos(b)) + Vector((0, 0, -tr * math.sin(b)))))
+        rings.append(ring)
+    # straight outlet along the tangent at the end
+    a = 2 * math.pi * 0.92
+    tang = Vector((-math.sin(a), math.cos(a), 0))
+    last = rings[-1]
+    out = [bm.verts.new(v.co + tang * outlet) for v in last]
+    rings.append(out)
+    for i in range(len(rings) - 1):
+        for j in range(rseg):
+            bm.faces.new((rings[i][j], rings[i + 1][j], rings[i + 1][j + 1], rings[i][j + 1]))
+    bmesh.ops.solidify(bm, geom=list(bm.faces), thickness=0.03)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        if abs(f.normal.z) > 0.95 and abs(f.calc_center_median().z) < 0.02:
+            f.material_index = 1
+    _axis(bm, axis)
+    return _obj(S, name, bm, [mat, cut_mat], loc=loc, **kw)
