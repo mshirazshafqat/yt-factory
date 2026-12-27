@@ -180,7 +180,9 @@ def state(ev):
 
 
 def set_state(cal, ev, new, extra_desc=None):
-    rest = re.sub(r"^\s*[A-Z]+\s*\|?\s*", "", ev.get("summary", ""))
+    """Title format: STATE [progress] | Channel | Title. Everything before the first ' | ' is replaced."""
+    summ = ev.get("summary", "")
+    rest = summ.split(" | ", 1)[1] if " | " in summ else re.sub(r"^\s*[A-Z]+\s*", "", summ)
     fields = {"summary": f"{new} | {rest}"}
     if extra_desc is not None:
         fields["description"] = extra_desc
