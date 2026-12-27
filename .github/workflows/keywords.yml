@@ -1,0 +1,15 @@
+name: keywords
+on:
+  workflow_dispatch:
+    inputs:
+      seeds: {description: "seeds separated by |", required: true}
+      expand: {description: "expand with a-z", default: "expand"}
+jobs:
+  kw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/keywords.py "${{ inputs.seeds }}" "${{ inputs.expand }}"
+      - uses: actions/upload-artifact@v4
+        with: {name: keywords, path: keywords.json, retention-days: 7}
