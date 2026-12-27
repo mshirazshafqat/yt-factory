@@ -61,6 +61,7 @@ wave("WaveBlue", 0.5, 0.3, -1.0, glow(SPECTRUM[5], 2.6))
 
 # ---------- set B: air molecules scatter blue (x = 20) ----------
 CX, CZ = 20.0, 1.5
+S.stage((CX, 0, CZ), "B", key=1100, rim=900, fill=300)
 mols = []
 for i in range(26):
     el = "O" if i % 4 == 0 else "N"
@@ -86,6 +87,7 @@ for k in range(4):
 
 # ---------- set C: sunset across the curve of the Earth (x = 40) ----------
 EX, R = 40.0, 6.0
+S.stage((EX + 2.0, 0, 0.8), "C", key=700, rim=500, fill=200)
 earth_c = Vector((EX, 1.0, -R + 0.4))
 G.sphere(S, "Earth", R, M.principled("Earth", (0.03, 0.1, 0.28), 0, 0.45, emit=(0.02, 0.08, 0.2), estr=0.4), loc=earth_c, seg=96)
 G.sphere(S, "Atmos", R + 0.9, M.emissive((0.15, 0.4, 1.0), 0.5, "Atmos", alpha=0.12), loc=earth_c, seg=96)
@@ -116,5 +118,5 @@ S.shots([
     (B[2][0] + 0.6, (CX - 0.5, -6.8, 1.9), (CX, 0, CZ), 38), (B[2][1] - 0.3, (CX, -6.2, 1.8), (CX, 0, CZ), 40),
     (B[3][1] - 0.5, (CX + 1.6, -6.0, 2.2), (CX + 0.2, 0, CZ), 38),
     (B[4][0] + 0.6, (CX - 0.4, -4.8, 1.7), (CX, 0, CZ), 42), (B[4][1] - 0.3, (CX - 0.8, -4.6, 1.8), (CX - 0.2, 0, CZ), 42),
-    (B[5][0] + 0.8, (EX + 2.5, -13.0, 2.6), (EX + 2.0, 0, 0.6), 34), (S.duration, (EX + 3.4, -11.5, 2.0), (EX + 2.4, 0, 0.6), 36)])
+    (B[5][0] + 0.8, (EX + 2.6, -10.5, 2.2), (EX + 2.4, 0, 0.9), 40), (S.duration, (EX + 3.2, -9.5, 1.8), (EX + 2.6, 0, 0.8), 42)])
 S.save()

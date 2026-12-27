@@ -157,20 +157,33 @@ class Short:
         bd.visible_shadow = False
         self.backdrop = bd
 
-    def lights(self, key=900, rim=700, fill=220, centre=(0, 0, 1.2)):
-        """Camera-invisible three-point area lights aimed at centre."""
+    def lights(self, key=900, rim=700, fill=220, centre=(0, 0, 1.2), tag=""):
+        """Camera-invisible three-point area lights around and aimed at centre."""
         out = []
+        c = Vector(centre) - Vector((0, 0, 1.2))
         for name, loc, size, power, col in (("KeyL", (-3.2, -3.4, 4.2), 3.0, key, (1, 1, 1)),
                                             ("RimL", (3.2, 2.4, 3.4), 2.0, rim, (1.0, 0.78, 0.62)),
                                             ("FillL", (2.6, -4.2, 0.2), 4.0, fill, (0.75, 0.85, 1.0))):
-            ld = bpy.data.lights.new(self.P + name, "AREA")
+            ld = bpy.data.lights.new(self.P + name + tag, "AREA")
             ld.size, ld.energy, ld.color = size, power, col
-            o = self.link(bpy.data.objects.new(self.P + name, ld))
+            o = self.link(bpy.data.objects.new(self.P + name + tag, ld))
+            loc = Vector(loc) + c
             o.location = loc
             o.rotation_euler = (Vector(centre) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
             o.visible_camera = False
             out.append(o)
         return out
+
+    def stage(self, centre, tag, backdrop=True, **light_kw):
+        """Extra set elsewhere in the same scene: its own lights and a backdrop panel behind it
+        (sharing the main backdrop material, so colour changes apply everywhere)."""
+        self.lights(centre=centre, tag=tag, **light_kw)
+        if backdrop:
+            bd = self.backdrop.copy()
+            bd.name = self.P + "Backdrop" + tag
+            bd.location = (centre[0], centre[1] + 4.0, centre[2])
+            self.link(bd)
+            return bd
 
     def point_light(self, name, loc, color=(1, 1, 1), radius=0.05):
         ld = bpy.data.lights.new(self.P + name, "POINT")
