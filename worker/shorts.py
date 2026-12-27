@@ -32,7 +32,20 @@ def render(job):
     os.makedirs(frames, exist_ok=True)
     log(job, "render start")
     t = time.time()
-    sh([BLENDER, "-b", os.path.join(job, "scene.blend"), "-o", os.path.join(frames, "f_####"), "-F", "JPEG", "-a"])
+    # Background Blender ignores unsaved GUI prefs and falls back to CPU, so switch on the
+    # Metal GPU for this run only (user prefs are never saved). Frames already on disk are kept.
+    gpu = ("import bpy\n"
+           "p=bpy.context.preferences.addons['cycles'].preferences\n"
+           "p.compute_device_type='METAL'\n"
+           "p.refresh_devices()\n"
+           "[setattr(d,'use',d.type=='METAL') for d in p.devices]\n"
+           "s=bpy.context.scene\n"
+           "s.cycles.device='GPU'\n"
+           "s.render.use_overwrite=False\n"
+           "s.render.use_placeholder=True\n"
+           "print('GPU_ON',[d.name for d in p.devices if d.use])")
+    sh([BLENDER, "-b", os.path.join(job, "scene.blend"), "--python-expr", gpu,
+        "-o", os.path.join(frames, "f_####"), "-F", "JPEG", "-a"])
     n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
     log(job, f"render done: {n} frames in {(time.time() - t) / 60:.1f} min")
     return n
