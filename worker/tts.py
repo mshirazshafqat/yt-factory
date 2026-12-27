@@ -1,5 +1,6 @@
 """Narration for Shorts: Kokoro text-to-speech -> narration.wav + words.json (word start/end in seconds).
-Usage: env/bin/python worker/tts.py <job_dir> <voice> [speed]
+Usage: env/bin/python worker/tts.py <job_dir> <voice|auto> [speed]
+'auto' takes the next of the six voices in turn, shared by all channels (jobs/voice_rotation.json).
 Reads <job_dir>/script.txt (one beat per paragraph)."""
 import json, os, sys
 import numpy as np
@@ -9,7 +10,28 @@ from kokoro import KPipeline
 SR = 24000
 
 
+VOICES = ["am_michael", "am_adam", "af_heart", "bm_george", "bm_lewis", "bf_emma"]
+
+
+def next_voice(job):
+    """Rotate through all six voices across every narrated video. A job keeps its voice if re-run."""
+    import json, os
+    reg_p = os.path.join(os.path.dirname(os.path.abspath(job)), "voice_rotation.json")
+    reg = json.load(open(reg_p)) if os.path.exists(reg_p) else {"voices": VOICES, "used": [], "next": 0}
+    slug = os.path.basename(os.path.abspath(job))
+    for u in reg["used"]:
+        if u.split(":")[0] == slug:
+            return u.split(":")[1]
+    v = VOICES[reg["next"] % len(VOICES)]
+    reg["used"].append(f"{slug}:{v}"); reg["next"] += 1
+    json.dump(reg, open(reg_p, "w"), indent=1)
+    return v
+
+
 def main(job, voice, speed=1.0):
+    if voice == "auto":
+        voice = next_voice(job)
+    print("VOICE", voice)
     text = open(os.path.join(job, "script.txt")).read().strip()
     beats = [b.strip() for b in text.split("\n\n") if b.strip()]
     pipe = KPipeline(lang_code=voice[0])  # 'a' US English, 'b' UK English
