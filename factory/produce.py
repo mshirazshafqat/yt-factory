@@ -49,6 +49,8 @@ def main():
             files = {"video": vid}
             if out.get("thumb"):
                 files["thumb"] = C.drive_put_big(out["thumb"], f"{name}.jpg", folder, "image/jpeg")
+            if out.get("sheet"):
+                C.drive_put_big(out["sheet"], "contact-sheet.jpg", folder, "image/jpeg")
             meta = {"title": sp["title"], "description": out["description"], "tags": sp.get("tags", []), "category": sp.get("category"),
                     "channel": sp["channel"], "slot": ev["start"].get("dateTime"), "files": files}
             C.drive_put_small("metadata.json", folder, json.dumps(meta, indent=2), "application/json")

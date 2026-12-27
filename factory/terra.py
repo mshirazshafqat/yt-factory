@@ -4,6 +4,7 @@ import csv, io, json, math, os, random, re, subprocess, urllib.parse
 from .common import get, download, log, ApiError
 
 FONT = os.path.join(os.path.dirname(__file__), "..", "assets", "fonts", "space-grotesk-700.ttf")
+SUNNY = {"sun", "sunny", "sunlight", "sunbeam", "sunbeams", "sunshine", "rays", "sunrise", "sunset", "golden", "dry", "summer", "blue sky", "sky"}
 BANNED_TAGS = {"people", "person", "man", "woman", "girl", "boy", "child", "couple", "text", "logo", "city", "car", "traffic", "selfie", "model"}
 OK_LICENCES = ("cc0", "public domain", "cc by 4.0", "cc by 3.0", "cc by 2.5", "cc by 2.0", "pd")
 W, H, FPS = 1920, 1080, 30
@@ -34,12 +35,17 @@ def pixabay_hits(query, key):
 def pick_footage(sp, work, key):
     seen, picked = set(), []
     exclude = BANNED_TAGS | set(sp.get("footage_exclude", []))
+    require = set(sp.get("footage_require", []))
+    if sp.get("weather") == "rain":
+        exclude |= SUNNY
     target = sp["duration_s"]
     for q in sp["footage_queries"]:
         for h in pixabay_hits(q, key):
             tags = {t.strip().lower() for t in h.get("tags", "").split(",")}
             words = set(" ".join(tags).split())
-            if h["id"] in seen or (words & exclude) or h.get("duration", 0) < 8:
+            if h["id"] in seen or (words & exclude) or (tags & exclude) or h.get("duration", 0) < 8:
+                continue
+            if require and not (words & require):
                 continue
             v = h["videos"].get("large") or {}
             if v.get("width", 0) < 1920 or not v.get("url"):
@@ -148,10 +154,17 @@ def mix_sound(sp, work, total):
     inputs = sum([["-i", p] for p in layers], [])
     mix = f"amix=inputs={len(layers)}:normalize=0," if len(layers) > 1 else ""
     lo, tp = sp.get("lufs", -19), sp.get("true_peak", -3)
-    out = os.path.join(work, "sound.wav")
+    pre = os.path.join(work, "premix.wav")
     sh(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex",
-        f"{''.join(f'[{i}:a]' for i in range(len(layers)))}{mix}afade=t=in:d=5,afade=t=out:st={total - 10}:d=10,loudnorm=I={lo}:TP={tp}:LRA=7[a]",
-        "-map", "[a]", "-ar", "48000", out])
+        f"{''.join(f'[{i}:a]' for i in range(len(layers)))}{mix}afade=t=in:d=5,afade=t=out:st={total - 10}:d=10[a]",
+        "-map", "[a]", "-ar", "48000", pre])
+    # two-pass loudness normalisation, aiming 1 dB under the peak limit so the AAC encode stays inside it
+    m = subprocess.run(["ffmpeg", "-i", pre, "-af", f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:print_format=json", "-f", "null", "-"], capture_output=True, text=True).stderr
+    j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
+    out = os.path.join(work, "sound.wav")
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", pre, "-af",
+        f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true",
+        "-ar", "48000", out])
     log(f"INFO  sound: {len(layers)} layers")
     return out, credits
 
@@ -162,7 +175,7 @@ def finish(video, sound, sp, out):
     vf = (f"drawtext=fontfile={FONT}:text='{txt}':fontsize=64:fontcolor=white:alpha='if(lt(t,3.5),1,max(0,1-(t-3.5)/1.5))':"
           f"x=(w-text_w)/2:y=h*0.78:shadowcolor=black@0.6:shadowx=2:shadowy=2,fade=t=in:d=2,fade=t=out:st={sp['_total'] - 10}:d=10")
     sh(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", sound, "-vf", vf, "-map", "0:v", "-map", "1:a",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", "-shortest", out])
 
 
@@ -183,6 +196,23 @@ def thumbnail(first_clip, sp, out):
         y += size + 10
     im.save(out, quality=90)
     os.remove(frame)
+
+
+def contact_sheet(path, total, out):
+    """12 frames spread across the video, for the visual check."""
+    from PIL import Image
+    frames = []
+    for k in range(12):
+        t = 8 + (total - 20) * k / 11
+        f = f"{out}.{k}.jpg"
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{t:.1f}", "-i", path, "-frames:v", "1", "-vf", "scale=480:270", f])
+        frames.append(Image.open(f))
+    sheet = Image.new("RGB", (480 * 4 + 30, 270 * 3 + 20), "white")
+    for k, im in enumerate(frames):
+        sheet.paste(im, ((k % 4) * 490, (k // 4) * 280))
+    sheet.save(out, quality=85)
+    for k in range(12):
+        os.remove(f"{out}.{k}.jpg")
 
 
 def qc(path, sp):
@@ -241,6 +271,8 @@ def produce(sp, work):
     finish(joined, sound, sp, final)
     thumb = os.path.join(work, "thumb.jpg")
     thumbnail(clips[0], sp, thumb)
+    sheet = os.path.join(work, "contact-sheet.jpg")
+    contact_sheet(final, total, sheet)
     results = qc(final, sp)
-    return {"video": final, "thumb": thumb, "qc": results,
+    return {"video": final, "thumb": thumb, "sheet": sheet, "qc": results,
             "description": description_text(sp, plan, sounds), "licences": licences_csv(plan, sounds)}
