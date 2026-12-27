@@ -1,0 +1,206 @@
+"""Mac worker for Shorts: render (Blender, background) -> post (upscale, bloom, captions, loudness) -> QC -> Drive + calendar.
+Usage:  env/bin/python worker/shorts.py run <job_dir>      (render + assemble + deliver)
+        env/bin/python worker/shorts.py assemble <job_dir> (skip render)
+A job dir holds: spec.json, script.txt, narration.wav, words.json, scene.blend (frames go to frames/)."""
+import glob, json, math, os, re, subprocess, sys, time
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(BASE, "worker"))
+import imageio_ffmpeg
+FF = imageio_ffmpeg.get_ffmpeg_exe()
+BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+FONT_DIR = os.path.join(BASE, "worker", "fonts")
+ACCENT = {"ordinary": "&H0000A0FF&", "machine": "&H00145AFF&"}  # ASS colours are BGR: yellow-orange, orange
+
+
+def log(job, msg):
+    line = time.strftime("%H:%M:%S ") + msg
+    print(line, flush=True)
+    open(os.path.join(job, "worker.log"), "a").write(line + "\n")
+
+
+def sh(args):
+    r = subprocess.run(args, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"{os.path.basename(args[0])} failed: {r.stderr[-400:]}")
+    return r.stderr
+
+
+# ---------- render ----------
+def render(job):
+    frames = os.path.join(job, "frames")
+    os.makedirs(frames, exist_ok=True)
+    log(job, "render start")
+    t = time.time()
+    sh([BLENDER, "-b", os.path.join(job, "scene.blend"), "-o", os.path.join(frames, "f_####"), "-F", "JPEG", "-a"])
+    n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
+    log(job, f"render done: {n} frames in {(time.time() - t) / 60:.1f} min")
+    return n
+
+
+# ---------- captions ----------
+def ass_time(s):
+    h, s = divmod(max(s, 0), 3600); m, s = divmod(s, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def captions(job, words, labels, channel):
+    acc = ACCENT.get(channel, "&H0000A0FF&")
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,Space Grotesk Light,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,3,5,60,170,0,1
+Style: Label,Inter,54,&H00FFFFFF,&H00FFFFFF,&H00141414,&HC8141414,-1,0,0,0,100,100,0,0,3,14,0,5,60,170,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    # cards of up to 3 words, broken at punctuation
+    cards, cur = [], []
+    for w in words:
+        cur.append(w)
+        if len(cur) == 3 or re.search(r"[.,!?;:]$", w["w"]):
+            cards.append(cur); cur = []
+    if cur:
+        cards.append(cur)
+    lines = []
+    for ci, card in enumerate(cards):
+        card_end = cards[ci + 1][0]["s"] if ci + 1 < len(cards) else card[-1]["e"] + 0.4
+        for wi, w in enumerate(card):
+            end = card[wi + 1]["s"] if wi + 1 < len(card) else card_end
+            txt = " ".join((f"{{\\c{acc}}}{x['w'].upper()}{{\\c&H00FFFFFF&}}" if j == wi else x["w"].upper()) for j, x in enumerate(card))
+            lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos(500,1160)}}{txt}")
+    for lb in labels or []:
+        x, y = int(1080 * lb.get("x", 0.5)), int(1920 * lb.get("y", 0.22))
+        lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150)}}{lb['text']}")
+    path = os.path.join(job, "captions.ass")
+    open(path, "w").write(head + "\n".join(lines) + "\n")
+    return path
+
+
+# ---------- assemble ----------
+def assemble(job):
+    spec = json.load(open(os.path.join(job, "spec.json")))
+    words = json.load(open(os.path.join(job, "words.json")))
+    dur = round(words["duration"] + 0.4, 2)
+    ass = captions(job, words["words"], spec.get("labels"), spec["channel"])
+    pre = os.path.join(job, "audio.wav")
+    m = sh([FF, "-i", os.path.join(job, "narration.wav"), "-af", "loudnorm=I=-14:TP=-2:LRA=9:print_format=json", "-f", "null", "-"])
+    j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
+    sh([FF, "-y", "-i", os.path.join(job, "narration.wav"), "-af",
+        f"loudnorm=I=-14:TP=-2:LRA=9:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,apad=pad_dur=1",
+        "-ar", "48000", "-ac", "2", pre])
+    haze = spec.get("haze", 0.35)
+    fc = (f"[0:v]scale=1080:1920:flags=lanczos,unsharp=5:5:0.6,format=gbrp,split=2[base][hl];"
+          f"[hl]curves=all='0/0 0.70/0 1/1',gblur=sigma=26[bloom];"
+          f"[base][bloom]blend=all_mode=screen:all_opacity={spec.get('bloom', 0.6)}[b1];"
+          f"[1:v]format=gbrp,gblur=sigma=80[hz];[b1][hz]blend=all_mode=screen:all_opacity={haze},"
+          f"vignette=PI/5,noise=alls=2:allf=t,format=yuv420p,subtitles={ass}:fontsdir={FONT_DIR}[v]")
+    out = os.path.join(job, "final.mp4")
+    sh([FF, "-y", "-framerate", "24", "-i", os.path.join(job, "frames", "f_%04d.jpg"),
+        "-f", "lavfi", "-i", f"gradients=s=1080x1920:r=24:d={dur}:c0=0x26304a:c1=0x000000:x0=540:y0=0:x1=540:y1=1400:n=2:speed=0.00001",
+        "-i", pre, "-filter_complex", fc, "-map", "[v]", "-map", "2:a", "-t", str(dur),
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "24", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out])
+    log(job, f"assembled {dur:.1f}s")
+    return out, spec, words
+
+
+def qc(job, path, spec, words):
+    res = []
+    info = sh([FF, "-i", path, "-vf", "blackdetect=d=0.5:pix_th=0.05", "-af", "ebur128=peak=true", "-f", "null", "-"])
+    d = re.findall(r"Duration: (\d+):(\d+):([\d.]+)", info)
+    dur = int(d[0][0]) * 3600 + int(d[0][1]) * 60 + float(d[0][2]) if d else 0
+    res.append(("Duration 40-90 s", 40 <= dur <= 90, f"{dur:.1f} s"))
+    res.append(("Resolution 1080x1920", "1080x1920" in info, ""))
+    blacks = [float(x) for x in re.findall(r"black_start:([\d.]+)", info)]
+    res.append(("No black gaps", not blacks, f"{len(blacks)} found"))
+    I = re.findall(r"I:\s+(-?[\d.]+) LUFS", info); P = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", info)
+    I = float(I[-1]) if I else 0; P = float(P[-1]) if P else 0
+    res.append(("Loudness -14 LUFS (+/-1)", -15.0 <= I <= -13.0, f"{I:.1f} LUFS"))
+    res.append(("True peak at or below -1 dBTP", P <= -1.0, f"{P:.1f} dBTP"))
+    first = words["words"][0]["s"] if words["words"] else 9
+    res.append(("Hook spoken by 0:02", first <= 2.0, f"{first:.1f} s"))
+    t = spec["title"]
+    res.append(("Title keyword first, max 60 chars", t.lower().startswith(spec["keyword"].lower()) and len(t) <= 60, f"{len(t)} chars"))
+    res.append(("1-3 hashtags", 1 <= len(spec["hashtags"]) <= 3, str(len(spec["hashtags"]))))
+    res.append(("Two sources per claim", all(len(c.get("sources", [])) >= 2 for c in spec.get("claims", [])) and bool(spec.get("claims")), f"{len(spec.get('claims', []))} claims"))
+    return res, dur
+
+
+def contact_sheet(job, path, dur):
+    from PIL import Image
+    tiles = []
+    for k in range(12):
+        f = os.path.join(job, f"cs{k}.jpg")
+        sh([FF, "-y", "-ss", f"{0.5 + (dur - 1.5) * k / 11:.2f}", "-i", path, "-frames:v", "1", "-vf", "scale=270:480", f])
+        tiles.append(Image.open(f))
+    sheet = Image.new("RGB", (270 * 6 + 50, 480 * 2 + 10), "white")
+    for k, im in enumerate(tiles):
+        sheet.paste(im, ((k % 6) * 280, (k // 6) * 490))
+    out = os.path.join(job, "contact-sheet.jpg")
+    sheet.save(out, quality=85)
+    for k in range(12):
+        os.remove(os.path.join(job, f"cs{k}.jpg"))
+    return out
+
+
+def deliver(job, path, sheet, spec, results):
+    import glob as g
+    c = json.load(open(sorted(g.glob(os.path.join(BASE, "secrets", "client_secret*.json")))[0]))
+    c = c.get("web") or c.get("installed")
+    os.environ["GOOGLE_CLIENT_ID"] = c["client_id"]; os.environ["GOOGLE_CLIENT_SECRET"] = c["client_secret"]
+    os.environ["GOOGLE_REFRESH_TOKEN_WORKSPACE"] = json.load(open(os.path.join(BASE, "secrets", "google-token.json")))["refresh_token"]
+    sys.path.insert(0, BASE)
+    from factory import common as C
+    cfg = C.config()
+    cal = cfg["calendar"]
+    ev = C.api("GET", f"{C.CAL}/calendars/{C.urllib.parse.quote(cal)}/events/{spec['event_id']}", C.ws())
+    start = ev["start"].get("dateTime", "")[:16].replace("T", " ").replace(":", "")
+    folder = C.drive_folder(f"{start} {spec['slug']}", cfg["channels"][spec["channel"]])
+    name = re.sub(r"\s+", " ", re.sub(r"[^\w\s.\-]", "", spec["title"].replace(":", " -"))).strip()
+    vid = C.drive_put_big(path, f"{name}.mp4", folder, "video/mp4")
+    C.drive_put_big(sheet, "contact-sheet.jpg", folder, "image/jpeg")
+    desc = "\n\n".join(spec["description"] + ["Sources: " + "; ".join(sorted({s for cl in spec.get("claims", []) for s in cl["sources"]}))[:1500],
+                                              "Made with 3D software and AI tools.", " ".join(spec["hashtags"])])
+    meta = {"title": spec["title"], "description": desc, "tags": spec.get("tags", []), "category": spec.get("category"),
+            "channel": spec["channel"], "slot": ev["start"].get("dateTime"), "files": {"video": vid}}
+    C.drive_put_small("metadata.json", folder, json.dumps(meta, indent=2), "application/json")
+    C.drive_put_small("script.md", folder, open(os.path.join(job, "script.txt")).read(), "text/markdown")
+    C.drive_put_small("sources.md", folder, "\n\n".join(f"- {cl['claim']}\n  - " + "\n  - ".join(cl["sources"]) for cl in spec.get("claims", [])), "text/markdown")
+    C.drive_put_small("licences.csv", folder, spec.get("licences_csv", "type,source,url,creator,licence\n3D,built in Blender,,YT Factory,own work\n"), "text/csv")
+    report = "\n".join(f"{'PASS' if ok else 'FAIL'}  {n}: {d}" for n, ok, d in results)
+    C.drive_put_small("qc-report.txt", folder, report)
+    failed = [r for r in results if not r[1]]
+    link = f"https://drive.google.com/drive/folders/{folder}"
+    head = (f"Drive folder: {link}\nQuality gate: {'all checks passed' if not failed else str(len(failed)) + ' check(s) failed, see qc-report.txt'}\n"
+            f"To approve, rename this event so it starts with APPROVED.\n\n")
+    human = re.sub(r"^Drive folder:.*?\n\n", "", C.human_part(ev), flags=re.S)
+    sp_public = {k: v for k, v in spec.items() if k not in ("licences_csv",)}
+    C.set_state(cal, ev, "READY" if not failed else "CHECK", extra_desc=head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1))
+    return link, failed
+
+
+def main(cmd, job):
+    try:
+        if cmd == "run":
+            render(job)
+        path, spec, words = assemble(job)
+        results, dur = qc(job, path, spec, words)
+        sheet = contact_sheet(job, path, dur)
+        for n, ok, d in results:
+            log(job, f"{'PASS' if ok else 'FAIL'}  {n}: {d}")
+        if cmd in ("run", "assemble") and spec.get("event_id"):
+            link, failed = deliver(job, path, sheet, spec, results)
+            log(job, f"DELIVERED {'READY' if not failed else 'CHECK'}")
+        log(job, "WORKER_DONE")
+    except Exception as e:
+        log(job, f"WORKER_FAILED {type(e).__name__}: {str(e)[:300]}")
+        raise
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])

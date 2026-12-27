@@ -5,7 +5,7 @@ from .common import get, download, log, ApiError
 
 FONT = os.path.join(os.path.dirname(__file__), "..", "assets", "fonts", "space-grotesk-700.ttf")
 SUNNY = {"sun", "sunny", "sunlight", "sunbeam", "sunbeams", "sunshine", "rays", "sunrise", "sunset", "golden", "dry", "summer", "blue sky", "sky"}
-BANNED_TAGS = {"people", "person", "man", "woman", "girl", "boy", "child", "couple", "text", "logo", "city", "car", "traffic", "selfie", "model"}
+BANNED_TAGS = {"fantasy", "magic", "magical", "ai", "generated", "animation", "animated", "3d", "render", "cartoon", "glowing", "neon", "people", "person", "man", "woman", "girl", "boy", "child", "couple", "text", "logo", "city", "car", "traffic", "selfie", "model"}
 OK_LICENCES = ("cc0", "public domain", "cc by 4.0", "cc by 3.0", "cc by 2.5", "cc by 2.0", "pd")
 W, H, FPS = 1920, 1080, 30
 XF = 2.5  # cross-dissolve seconds
@@ -77,6 +77,9 @@ def normalise_clip(c, i, work, grade):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out])
     os.remove(raw)
     c["shot"] = probe_duration(out)
+    st = subprocess.run(["ffmpeg", "-i", out, "-vf", "fps=1,signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-f", "null", "-"], capture_output=True, text=True).stderr
+    ys = [float(x) for x in re.findall(r"YAVG=([\d.]+)", st)]
+    c["luma"] = sum(ys) / len(ys) if ys else 0
     return out
 
 
@@ -163,7 +166,7 @@ def mix_sound(sp, work, total):
     j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
     out = os.path.join(work, "sound.wav")
     sh(["ffmpeg", "-y", "-loglevel", "error", "-i", pre, "-af",
-        f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true",
+        f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,alimiter=limit={10 ** ((tp - 1.5) / 20):.4f}:level=disabled",
         "-ar", "48000", out])
     log(f"INFO  sound: {len(layers)} layers")
     return out, credits
@@ -260,6 +263,10 @@ def produce(sp, work):
     key = os.environ["PIXABAY_API_KEY"]
     plan = pick_footage(sp, work, key)
     clips = [normalise_clip(c, i, work, sp.get("grade")) for i, c in enumerate(plan)]
+    keep = [(cl, c) for cl, c in zip(clips, plan) if c["luma"] >= 28]  # drop clips that are nearly black
+    if len(keep) < len(plan):
+        log(f"INFO  dropped {len(plan) - len(keep)} near-black clip(s)")
+    clips, plan = [k[0] for k in keep], [k[1] for k in keep]
     durs = [c["shot"] for c in plan]
     total = sum(durs) - XF * (len(durs) - 1)
     total = min(total, sp["duration_s"] + 30)
