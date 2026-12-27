@@ -30,6 +30,9 @@ def sh(args):
 def render(job):
     frames = os.path.join(job, "frames")
     os.makedirs(frames, exist_ok=True)
+    for f in glob.glob(os.path.join(frames, "f_*.jpg")):  # drop half-written frames before resuming
+        if os.path.getsize(f) < 2048:
+            os.remove(f)
     log(job, "render start")
     t = time.time()
     # Background Blender ignores unsaved GUI prefs and falls back to CPU, so switch on the
@@ -42,7 +45,6 @@ def render(job):
            "s=bpy.context.scene\n"
            "s.cycles.device='GPU'\n"
            "s.render.use_overwrite=False\n"
-           "s.render.use_placeholder=True\n"
            "print('GPU_ON',[d.name for d in p.devices if d.use])")
     sh([BLENDER, "-b", os.path.join(job, "scene.blend"), "--python-expr", gpu,
         "-o", os.path.join(frames, "f_####"), "-F", "JPEG", "-a"])
