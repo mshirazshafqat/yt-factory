@@ -109,6 +109,16 @@ def assemble(job):
     sh([FF, "-y", "-i", os.path.join(job, "narration.wav"), "-af",
         f"loudnorm=I=-14:TP=-2:LRA=9:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,apad=pad_dur=1",
         "-ar", "48000", "-ac", "2", pre])
+    # loudnorm can land 1-2 LU low on short speech; measure and trim with a plain gain + safety limiter
+    meas = sh([FF, "-i", pre, "-af", "ebur128=peak=true", "-f", "null", "-"])
+    I = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", meas)[-1])
+    P = float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS", meas)[-1])
+    gain = min(-14.0 - I, -1.5 - P)
+    if abs(gain) > 0.2:
+        fixed = os.path.join(job, "audio_fixed.wav")
+        sh([FF, "-y", "-i", pre, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false", "-ar", "48000", "-ac", "2", fixed])
+        os.replace(fixed, pre)
+        log(job, f"audio trim {gain:+.1f} dB (was {I:.1f} LUFS, peak {P:.1f})")
     haze = spec.get("haze", 0.35)
     fc = (f"[0:v]scale=1080:1920:flags=lanczos,unsharp=5:5:0.6,format=gbrp,split=2[base][hl];"
           f"[hl]curves=all='0/0 0.70/0 1/1',gblur=sigma=26[bloom];"
