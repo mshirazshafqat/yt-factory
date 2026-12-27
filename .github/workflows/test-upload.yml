@@ -1,0 +1,16 @@
+name: test-upload
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tools/test_upload.py", ".github/workflows/test-upload.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - run: python3 tools/test_upload.py
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN_MACHINE: ${{ secrets.YT_REFRESH_TOKEN_MACHINE }}
