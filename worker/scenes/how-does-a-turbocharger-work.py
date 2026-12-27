@@ -96,9 +96,9 @@ def spin(fr, t):
 
 
 S.bake(spin)
-exh = M.emissive((1.0, 0.35, 0.06), 7, "Exhaust")
-air_cool = M.emissive((0.25, 0.6, 1.0), 6, "AirCool")
-air_hot = M.emissive((1.0, 0.55, 0.35), 5, "AirHot")
+exh = M.emissive((1.0, 0.22, 0.02), 2.2, "Exhaust")
+air_cool = M.emissive((0.08, 0.4, 1.0), 2.2, "AirCool")
+air_hot = M.emissive((1.0, 0.42, 0.18), 1.8, "AirHot")
 exh_path = manifold[:-1] + vpath(tvol, reverse=True)[1:] + turb_out
 air_path = [Vector((CX + 1.6, 0, Z)), Vector((CX + 0.25, 0, Z))] + vpath(cvol)
 flow.loop(S, "Ex", exh_path, exh, n=36, period=2.4, r=0.035, spread=0.03)
