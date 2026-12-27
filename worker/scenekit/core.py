@@ -19,6 +19,12 @@ GPU_EXPR = ("import bpy\np=bpy.context.preferences.addons['cycles'].preferences\
             "bpy.context.scene.cycles.device='GPU'")
 
 
+def set_scene(sc):
+    """Make sc the active scene in every window (context.window can be None after a file reset)."""
+    for w in bpy.context.window_manager.windows:
+        w.scene = sc
+
+
 def ss(u):
     """Smoothstep 0..1 with clamping."""
     u = min(max(u, 0.0), 1.0)
@@ -59,7 +65,7 @@ class Short:
             self.sc = old
         else:
             self.sc = bpy.data.scenes.new(name)
-        bpy.context.window.scene = self.sc
+        set_scene(self.sc)
         self._render_settings()
         self._world_and_backdrop()
         self.lights()
@@ -203,7 +209,7 @@ class Short:
 
     # ---------- output ----------
     def save(self):
-        bpy.context.window.scene = self.sc
+        set_scene(self.sc)
         path = os.path.join(self.job, "scene.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
         spec_p = os.path.join(self.job, "spec.json")
