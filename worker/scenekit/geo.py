@@ -101,8 +101,9 @@ def half_tube(S, name, r_in, r_out, z0, z1, mat, cut_mat, seg=56, a0=0.0, a1=mat
     return _obj(S, name, bm, [mat, cut_mat], **kw)
 
 
-def gear(S, name, teeth, r, thick, mat, axis="Y", tooth=None, hole=0.0, offset=(0, 0, 0), **kw):
-    """Spur gear: pitch radius r, tooth depth ~ 2.2 x module. Rotate about its axis."""
+def gear(S, name, teeth, r, thick, mat, axis="Y", tooth=None, hole=0.0, loc=(0, 0, 0), **kw):
+    """Spur gear centred on its own origin at loc, so it spins in place. Two gears mesh when
+    their centres are r1 + r2 apart and they share the same module (2r / teeth)."""
     module = 2 * r / teeth
     tooth = tooth or 1.1 * module
     ro, ri = r + tooth * 0.5, r - tooth * 0.6
@@ -120,8 +121,7 @@ def gear(S, name, teeth, r, thick, mat, axis="Y", tooth=None, hole=0.0, offset=(
     bm.faces.new(bot)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     _axis(bm, axis)
-    bmesh.ops.translate(bm, verts=bm.verts, vec=Vector(offset))
-    o = _obj(S, name, bm, [mat], smooth=False, **kw)
+    o = _obj(S, name, bm, [mat], smooth=False, loc=loc, **kw)
     o["teeth"] = teeth
     return o
 

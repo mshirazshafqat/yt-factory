@@ -39,7 +39,11 @@ def lerp(a, b, u):
 class Short:
     """One Short: scene, timeline from words.json, camera, lights, backdrop, save and stills."""
 
-    def __init__(self, channel, slug, job, prefix=None, tail=0.5):
+    def __init__(self, channel, slug, job, prefix=None, tail=0.5, fresh=True):
+        """fresh=True starts from an empty Blender file, so each Short's scene.blend holds only
+        its own scene (small files, no name clashes). Earlier Shorts are already saved in their jobs."""
+        if fresh:
+            bpy.ops.wm.read_homefile(use_empty=True)
         self.channel, self.slug, self.job = channel, slug, job
         self.P = prefix or (slug.split("-")[0][:3].upper() + "_")
         words = json.load(open(os.path.join(job, "words.json")))
