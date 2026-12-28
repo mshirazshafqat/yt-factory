@@ -203,14 +203,14 @@ def human_part(ev):
     return (ev.get("description", "") or "").split(SPEC_MARK, 1)[0].rstrip()
 
 
-# Minimum time between two uploads on the same channel. Renders decide when a video is
-# ready; this only stops a burst of finished renders landing on one channel at once.
+# Minimum time between two uploads on the same channel, for videos whose render ran late.
 UPLOAD_GAP_H = {"terra": 20, "ordinary": 3, "machine": 3, "relax": 3}
 
 
 def approve_after_render(cal, ev, channel, extra_desc=None):
-    """Marks a finished video APPROVED and moves its event to the first upload time that
-    is at least 10 minutes from now and UPLOAD_GAP_H after that channel's latest upload."""
+    """Marks a finished video APPROVED. Shiraz, 29 Dec: render ahead and bank videos, each
+    channel keeps its planned cadence. So the upload time is the latest of: the event's
+    planned slot, 10 minutes from now, and UPLOAD_GAP_H after that channel's previous upload."""
     import datetime as _dt
     now = _dt.datetime.now(_dt.timezone.utc)
     gap = _dt.timedelta(hours=UPLOAD_GAP_H.get(channel, 3))
@@ -221,8 +221,11 @@ def approve_after_render(cal, ev, channel, extra_desc=None):
         if ((spec(e) or {}).get("channel")) != channel:
             continue
         t = _dt.datetime.fromisoformat(e["start"]["dateTime"].replace("Z", "+00:00"))
+        if t > max(now, _dt.datetime.fromisoformat(ev["start"]["dateTime"].replace("Z", "+00:00"))):
+            continue   # a banked video planned later does not push this one back
         latest = t if latest is None or t > latest else latest
-    when = now + _dt.timedelta(minutes=10)
+    planned = _dt.datetime.fromisoformat(ev["start"]["dateTime"].replace("Z", "+00:00"))
+    when = max(now + _dt.timedelta(minutes=10), planned)
     if latest and latest + gap > when:
         when = latest + gap
     when = when.replace(second=0, microsecond=0)
