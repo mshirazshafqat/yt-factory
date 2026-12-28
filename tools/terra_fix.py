@@ -29,6 +29,12 @@ SOUND = {
     "water": [{"query": "stream", "gain_db": 0, "min_s": 60}, {"query": "river", "gain_db": -4, "min_s": 30}, {"query": "waterfall", "gain_db": -8, "min_s": 30}],
 }
 ANIMAL_Q = ("bird", "cricket", "owl", "frog", "insect")
+TITLES = {  # short titles for the ramp posts (keyword first, max 60)
+    "thunderstorm sounds for sleeping": "Thunderstorm Sounds for Sleeping: Rain and Thunder (12 Min)",
+    "ocean waves sounds for deep sleep": "Ocean Waves Sounds for Deep Sleep: Calm Sea (12 Min)",
+    "waterfall sounds for sleeping": "Waterfall Sounds for Sleeping: No Music (12 Min)",
+    "snow storm sounds for sleeping": "Snow Storm Sounds for Sleeping: Blizzard Wind (12 Min)",
+}
 
 
 def main():
@@ -41,7 +47,7 @@ def main():
     for ev in evs:
         st = C.state(ev)
         sp = C.spec(ev)
-        if not sp or sp.get("channel") != "terra" or st not in ("QUEUED", "CHECK"):
+        if not sp or sp.get("channel") != "terra" or st not in ("QUEUED", "CHECK", "FAILED"):
             continue
         kw = sp["keyword"]
         if kw in SWAP:
@@ -54,11 +60,13 @@ def main():
                       tags=[nk] + [t for t in sp["tags"] if t != kw][:7])
             sp["description"][0] = nk[0].upper() + nk[1:] + ": " + sp["description"][0].split(": ", 1)[-1]
         sp["sound_layers"] = [l for l in sp["sound_layers"] if not any(a in l["query"] for a in ANIMAL_Q)] or SOUND["rain"]
+        if sp["keyword"] in TITLES and not sp["title"].startswith(TITLES[sp["keyword"]].split(":")[0] + ": Calm ("):
+            sp["title"] = TITLES[sp["keyword"]]
         if len(sp["title"]) > 60:
             sp["title"] = re.sub(r":[^:(]+\(", ": Calm (", sp["title"]) if len(re.sub(r":[^:(]+\(", ": Calm (", sp["title"])) <= 60 else sp["title"][:60]
         human = re.sub(r"Keyword: [^(\n]+", f"Keyword: {sp['keyword']} ", C.human_part(ev))
         human = re.sub(r"^Drive folder:.*?\n\n", "", human, flags=re.S)
-        if st == "CHECK":
+        if st in ("CHECK", "FAILED"):
             human = "Rebuilt with field recordings only (no talk, music or animal sounds).\n" + human
         C.patch_event(cal, ev["id"], summary=f"QUEUED | Terra Drift | {sp['title']}",
                       description=human.strip() + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp, indent=1))
