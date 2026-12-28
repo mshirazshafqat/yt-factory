@@ -92,6 +92,7 @@ def trends_tick(now):
         return
     if dispatch("trends.yml"):
         open(stamp, "w").write(day)
+        dispatch("playlists.yml")   # playlists appear once a theme has 3 public videos
 
 
 def alive(job):

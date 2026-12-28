@@ -1,0 +1,16 @@
+name: playlists
+on: {workflow_dispatch: {}}
+jobs:
+  organise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m tools.playlists
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}
+          YT_REFRESH_TOKEN_TERRA: ${{ secrets.YT_REFRESH_TOKEN_TERRA }}
+          YT_REFRESH_TOKEN_ORDINARY: ${{ secrets.YT_REFRESH_TOKEN_ORDINARY }}
+          YT_REFRESH_TOKEN_MACHINE: ${{ secrets.YT_REFRESH_TOKEN_MACHINE }}
