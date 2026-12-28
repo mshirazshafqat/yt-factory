@@ -1,0 +1,14 @@
+name: trends
+on: {workflow_dispatch: {}}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m tools.trends
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}
+          YT_REFRESH_TOKEN_MACHINE: ${{ secrets.YT_REFRESH_TOKEN_MACHINE }}

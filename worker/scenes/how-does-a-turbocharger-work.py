@@ -1,119 +1,124 @@
-# Scene build: How Does a Turbocharger Work? (run inside Blender; JOB is set by the caller)
+# How Does a Turbocharger Work? New standard (29 Dec 2026): real CC BY model, EEVEE, airflow streaks.
 import math
 import sys
 
+sys.path.insert(0, BASE + "/worker")
 import bpy
 from mathutils import Vector
+from scenekit import core, mat, flow, assets, geo
 
-sys.path.insert(0, BASE + "/worker")
-import importlib
-for _m in [m for m in list(sys.modules) if m.startswith("scenekit")]:
-    importlib.reload(sys.modules[_m])
-import scenekit as sk
+S = core.Short("machine", "how-does-a-turbocharger-work", JOB, prefix="TB_")
+root, P = assets.import_model(S, BASE + "/assets/models/basic_turbo_charger.glb", "Turbo", size=2.4, centre=(0, 0, 1.2),
+    credit='"Basic Turbo Charger" by Angus Whitburn (Sketchfab, CC BY 4.0) https://sketchfab.com/3d-models/basic-turbo-charger-414dd8615bb24b798807fd187cedfe73')
+part = lambda key: [o for n, o in P.items() if n.startswith(key)]
+comp_w, turb_w = part("Compressor_Turbine")[0], part("Exhaust_Turbine")[0]
+ex_house, comp_house = part("Exhaust_Housing"), part("Compressor_Housing") + part("Clip") + part("Bolt")
 
-S = sk.Short("machine", "how-does-a-turbocharger-work", JOB, prefix="TB_")
-G, M, mech, flow = sk.geo, sk.mat, sk.mech, sk.flow
-cut = M.cut()
-iron = M.principled("CastIron", (0.16, 0.15, 0.14), 0.8, 0.55, bump=0.3)
-hot = M.principled("HotTurbine", (0.55, 0.22, 0.08), 1, 0.35, emit=(1.0, 0.22, 0.04), estr=1.6)
-alu, steel = M.alu(), M.steel()
-B = S.beats
-Z = 2.0
-TX, CX = -0.75, 0.75
+AX = 1.11  # shaft height; the shaft runs along X
+TC, CC = Vector((-0.56, 0.01, AX)), Vector((0.45, 0.02, AX))
 
-# ---- turbo core ----
-tvol = G.volute(S, "TurbVolute", 0.58, 0.72, 0.30, iron, cut, axis="X", loc=(TX, 0, Z))
-tvol.rotation_euler = (0, 0, math.pi)          # open side faces -X
-cvol = G.volute(S, "CompVolute", 0.58, 0.72, 0.30, alu, cut, axis="X", loc=(CX, 0, Z))
-twheel = G.impeller(S, "TurbWheel", 11, 0.11, 0.34, 0.30, hot, axis="X", twist=40, loc=(TX - 0.02, 0, Z))
-cwheel = G.impeller(S, "CompWheel", 12, 0.10, 0.36, 0.34, alu, axis="X", twist=-45, loc=(CX + 0.02, 0, Z))
-shaft = G.cyl(S, "Shaft", 0.045, 1.75, steel, axis="X", loc=(0, 0, Z))
-core = G.half_tube(S, "CoreHousing", 0.11, 0.24, -0.5, 0.5, alu, cut)
-core.rotation_euler = (0, math.pi / 2, 0)
-core.location = (0, 0, Z)
-bpy.context.view_layer.update()
-
-
-def vpath(vol, reverse=False, inset=0.08, outlet=0.6, n=40):
-    """Centreline of a volute (local) -> world points, from the small end to the outlet."""
-    r0, r1 = 0.58, 0.72
-    pts = []
-    for i in range(n + 1):
-        u = i / n
-        a = 2 * math.pi * 0.92 * u
-        R = r0 + (r1 - r0) * u
-        pts.append(Vector((R * math.cos(a), R * math.sin(a), -inset)))
-    a = 2 * math.pi * 0.92
-    tang = Vector((-math.sin(a), math.cos(a), 0))
-    pts.append(pts[-1] + tang * outlet)
-    pts.append(pts[-1] + tang * 0.6)
-    w = [vol.matrix_world @ p for p in pts]
-    return list(reversed(w)) if reverse else w
-
-
-# ---- engine block and plumbing ----
-block = G.box(S, "Block", (2.3, 0.9, 0.85), alu, offset=(0, 0.35, 0.45), cut_mat=cut, bevel=0.02)
-for i in range(4):
-    G.cyl(S, f"Bore{i}", 0.16, 0.02, M.dark_steel(), axis="Y", offset=(-0.84 + 0.56 * i, -0.105, 0.5))
-turb_in = vpath(tvol)[-1]
-comp_out = vpath(cvol)[-1]
-manifold = [Vector((-0.9, -0.05, 0.9)), Vector((-1.25, -0.05, 1.25)), Vector((-1.35, -0.05, 1.7)), turb_in]
-G.tube_path(S, "Manifold", manifold, 0.11, iron)
-cooler_c = Vector((1.75, -0.05, 0.95))
-ic = G.box(S, "Intercooler", (0.5, 0.35, 0.9), alu, offset=cooler_c, bevel=0.02)
-for k in range(9):
-    G.box(S, f"Fin{k}", (0.52, 0.37, 0.02), M.dark_steel(), offset=(cooler_c.x, cooler_c.y, cooler_c.z - 0.4 + 0.1 * k))
-intake_a = [comp_out, Vector((1.75, -0.05, 2.25)), cooler_c + Vector((0, 0, 0.45))]
-intake_b = [cooler_c - Vector((0, 0, 0.45)), Vector((1.55, -0.05, 0.25)), Vector((0.9, -0.05, 0.95))]
-G.tube_path(S, "PipeHot", intake_a, 0.1, alu)
-G.tube_path(S, "PipeCool", intake_b, 0.1, alu)
-# wastegate: flap on the manifold with a bypass pipe
-wg_root = Vector((-1.35, -0.05, 1.55))
-bypass = [wg_root, Vector((-1.85, -0.05, 1.45)), Vector((-2.0, -0.05, 2.0)), Vector((-2.0, -0.05, 2.9))]
-G.tube_path(S, "Bypass", bypass, 0.06, iron)
-flap = G.box(S, "Wastegate", (0.16, 0.16, 0.025), M.brass(), offset=(0, 0, 0))
-flap.location = wg_root + Vector((-0.12, -0.12, 0))
-turb_out = [Vector((TX - 0.2, 0, Z)), Vector((TX - 0.9, 0, Z)), Vector((TX - 1.4, 0, Z + 0.4)), Vector((TX - 1.6, 0, Z + 1.2))]
-
-# ---- motion ----
-t_spool = B[1][0]
-
-
-def rps(t):  # visible shaft speed (real turbos are far too fast to see)
-    return 0.6 + 2.6 * sk.ss((t - t_spool) / 3.0)
-
-
+# ---- both wheels spin on one shaft (spin-up in beat 1, flat out after) ----
+pt, pc = assets.spin_pivot(S, turb_w, "TurbPiv"), assets.spin_pivot(S, comp_w, "CompPiv")
 ang = [0.0]
-
-
 def spin(fr, t):
-    if fr > 1:
-        ang[0] += 360 * rps(t) / sk.core.FPS
-    for o in (twheel, cwheel, shaft):
-        mech.key_rot(o, 0, math.radians(ang[0]), fr)
-    open_ = sk.ss((t - (B[4][0] + 5.0)) / 1.0)
-    mech.key_rot(flap, 1, math.radians(-70 * open_), fr)
-
-
+    rate = 6 + 30 * min(1.0, t / 6.0)  # rad/s
+    if t > 41.8:
+        rate = 36
+    ang[0] += rate / core.FPS
+    for p in (pt, pc):
+        p.rotation_euler.x = ang[0]
+        p.keyframe_insert("rotation_euler", index=0, frame=fr)
 S.bake(spin)
-exh = M.emissive((1.0, 0.22, 0.02), 2.2, "Exhaust")
-air_cool = M.emissive((0.08, 0.4, 1.0), 2.2, "AirCool")
-air_hot = M.emissive((1.0, 0.42, 0.18), 1.8, "AirHot")
-exh_path = manifold[:-1] + vpath(tvol, reverse=True)[1:] + turb_out
-air_path = [Vector((CX + 1.6, 0, Z)), Vector((CX + 0.25, 0, Z))] + vpath(cvol)
-flow.loop(S, "Ex", exh_path, exh, n=36, period=2.4, r=0.035, spread=0.03)
-flow.loop(S, "AirIn", air_path + intake_a[1:], air_hot, n=34, period=2.6, r=0.032, spread=0.03, t0=B[3][0] - 1.0)
-flow.loop(S, "AirOut", intake_b, air_cool, n=12, period=1.4, r=0.032, spread=0.03, t0=B[3][0] + 1.0)
-flow.loop(S, "WG", manifold[:2] + [wg_root] + bypass[1:], exh, n=10, period=1.6, r=0.03, t0=B[4][0] + 5.6)
 
-# ---- camera ----
+# ---- the shaft, glowing in beat 3 ----
+shaft = geo.cyl(S, "Shaft", 0.055, 1.05, mat.emissive((0.3, 0.85, 1.0), 2.4, name="ShaftGlow"), axis="X", loc=(-0.06, 0.015, AX))
+for t, s in ((0, 0.0), (15.2, 0.0), (15.6, 1.0), (20.8, 1.0), (21.3, 0.0)):
+    shaft.scale = (s, s, s) if s else (0.001, 0.001, 0.001)
+    shaft.keyframe_insert("scale", frame=S.f(t))
+
+# ---- housings fade to show the wheels ----
+mat.ghost(S, ex_house, [(0, 1), (7.4, 1), (8.4, 0.12), (20.9, 0.12), (21.8, 1), (36.0, 1), (36.8, 0.2), (41.6, 0.2), (42.4, 1)])
+mat.ghost(S, comp_house, [(0, 1), (15.2, 1), (16.0, 0.15), (30.6, 0.15), (31.4, 1)])
+
+
+# ---- flow paths ----
+def around_x(c, r0, r1, a0, a1, x0, x1, n=60):
+    pts = []
+    for k in range(n + 1):
+        q = k / n
+        a, r, x = a0 + (a1 - a0) * q, r0 + (r1 - r0) * q, x0 + (x1 - x0) * q
+        pts.append(Vector((x, c.y + r * math.cos(a), c.z + r * math.sin(a))))
+    return pts
+
+def exhaust_paths(n=18, seed=0):
+    out = []
+    for i in range(n):
+        y0 = -0.55 + 0.25 * ((i * 7 + seed) % 5) / 4
+        inlet = [Vector((-0.62 + 0.1 * ((i % 3) - 1), y0, -0.35 + 0.05 * (i % 4))), Vector((-0.6, y0 * 0.9, 0.2))]
+        spiral = around_x(TC, 0.78, 0.12, -math.pi / 2 - 0.3, -math.pi / 2 + 2 * math.pi * 1.1 + i * 0.35, -0.62, -0.58)
+        outlet = [Vector((-0.85 - 0.45 * k / 6, TC.y + 0.1 * math.cos(i), AX + 0.1 * math.sin(i))) for k in range(7)]
+        out.append(inlet + spiral + outlet)
+    return out
+
+def intake_paths(n=22):
+    return flow.funnel_paths((CC.x + 2.4, CC.y, CC.z), (CC.x + 0.1, CC.y, CC.z), n=n, start_radius=1.0, end_radius=0.16, axis=(-1, 0, 0))
+
+def boost_paths(n=16):
+    out = []
+    for i in range(n):
+        sp = around_x(CC, 0.25, 0.92, i * 0.4, i * 0.4 + 2 * math.pi * 0.9, 0.62, 0.66)
+        end = sp[-1]
+        rise = [Vector((end.x, end.y * (1 - k / 8) + 0.55 * k / 8, end.z + 1.4 * k / 8)) for k in range(1, 9)]
+        out.append(sp + rise)
+    return out
+
+HOT, AIR, BOOST = (1.0, 0.36, 0.08), (0.45, 0.72, 1.0), (0.8, 0.93, 1.0)
+flow.streaks(S, "Exh", exhaust_paths(), colour=HOT, strength=3.0, r=0.009, dashes=5, speed=3.2, t0=0.3, t1=20.9)
+flow.streaks(S, "Exh2", exhaust_paths(12, 3), colour=HOT, strength=3.0, r=0.009, dashes=5, speed=3.2, t0=36.0, t1=S.duration)
+flow.streaks(S, "Intake", intake_paths(), colour=AIR, strength=2.6, t0=0.3, t1=7.0)
+flow.streaks(S, "Intake2", intake_paths(), colour=AIR, strength=2.6, t0=20.9, t1=30.8)
+flow.streaks(S, "Boost", boost_paths(), colour=BOOST, strength=3.4, r=0.010, dashes=6, speed=4.0, t0=22.5, t1=30.8)
+flow.streaks(S, "Intake3", intake_paths(16), colour=AIR, strength=2.6, t0=41.8, t1=S.duration)
+flow.streaks(S, "Boost3", boost_paths(12), colour=BOOST, strength=3.4, r=0.010, dashes=6, speed=4.0, t0=41.8, t1=S.duration)
+
+# ---- wastegate: a bypass pipe with a flap that opens at 37 s ----
+steel = mat.steel()
+wg_path = [Vector((-0.6, -0.55, 0.15)), Vector((-0.95, -0.95, 0.35)), Vector((-1.35, -1.0, 0.8)), Vector((-1.45, -0.55, 1.1)), Vector((-1.4, 0.0, 1.1))]
+geo.tube_path(S, "Wastegate", wg_path, 0.085, steel)
+flap = geo.box(S, "Flap", (0.03, 0.2, 0.2), mat.brass(), loc=(-0.95, -0.95, 0.35))
+for t, a in ((0, 0.0), (36.8, 0.0), (37.4, 1.2), (41.6, 1.2), (42.2, 0.0)):
+    flap.rotation_euler.z = a
+    flap.keyframe_insert("rotation_euler", index=2, frame=S.f(t))
+flow.streaks(S, "Bypass", [[p + Vector((0, 0.02 * math.sin(i), 0.02 * math.cos(i))) for p in wg_path] for i in range(6)],
+             colour=HOT, strength=3.4, r=0.012, dashes=3, speed=3.5, t0=37.4, t1=41.6)
+
+# ---- intercooler on its own set: hot air in, cool air out ----
+IC = Vector((14, 0, 1.2))
+S.stage(tuple(IC), "IC")
+alu = mat.alu()
+geo.box(S, "ICTankL", (0.35, 0.5, 1.4), alu, loc=(IC.x - 1.25, IC.y, IC.z), bevel=0.05)
+geo.box(S, "ICTankR", (0.35, 0.5, 1.4), alu, loc=(IC.x + 1.25, IC.y, IC.z), bevel=0.05)
+for k in range(26):
+    geo.box(S, f"ICFin{k}", (2.15, 0.36, 0.012), alu, loc=(IC.x, IC.y, IC.z - 0.62 + k * 0.05))
+ic_in = [[Vector((IC.x - 3.0 + 0.0 * k, IC.y + 0.1 * math.sin(i), IC.z - 0.5 + i * 0.07)) + Vector((k * 0.3, 0, 0)) for k in range(21)] for i in range(14)]
+flow.streaks(S, "ICHot", [p[:11] for p in ic_in], colour=HOT, strength=3.0, t0=30.8, t1=36.0)
+flow.streaks(S, "ICCool", [p[10:] for p in ic_in], colour=AIR, strength=2.6, t0=30.8, t1=36.0)
+
+# ---- camera: one clear view per beat ----
 S.shots([
-    (0.0, (3.0, -7.4, 3.0), (0, 0, 1.5), 34), (B[0][1] - 0.8, (2.0, -6.4, 2.6), (0, 0, 1.6), 36),
-    (B[1][0] + 0.9, (-4.3, -1.6, 2.4), (TX, 0, Z), 44), (B[1][1] - 0.6, (-3.9, -2.0, 2.2), (TX, 0, Z), 46),
-    (B[2][0] + 0.8, (0.2, -3.4, 2.5), (0, 0, Z), 40), (B[2][1] - 0.5, (-0.2, -3.2, 2.35), (0, 0, Z), 42),
-    (B[3][0] + 0.9, (4.3, -1.6, 2.4), (CX, 0, Z), 44), (B[3][0] + 5.0, (4.0, -2.4, 2.1), (CX + 0.4, 0, 1.8), 42),
-    (B[3][1] - 0.4, (3.4, -4.2, 1.4), (1.2, 0, 1.0), 40),
-    (B[4][0] + 1.0, (3.2, -4.4, 1.2), (1.5, 0, 1.0), 42), (B[4][0] + 4.6, (2.6, -4.6, 1.3), (1.4, 0, 1.0), 42),
-    (B[4][0] + 6.0, (-3.0, -4.0, 2.0), (-1.4, 0, 1.6), 42), (B[4][1] - 0.4, (-2.6, -4.2, 2.2), (-1.5, 0, 1.8), 44),
-    (B[5][0] + 1.2, (1.0, -8.2, 2.4), (0, 0, 1.4), 33), (S.duration, (-0.6, -8.6, 2.5), (0, 0, 1.4), 32)])
+    (0.0, (4.6, -5.0, 2.7), (0.0, 0.0, 1.1), 42),
+    (6.8, (3.6, -4.2, 2.2), (0.0, 0.0, 1.1), 46),
+    (7.4, (-3.4, -3.3, 1.9), (-0.55, 0.0, 1.0), 48),
+    (15.0, (-2.8, -2.7, 1.6), (-0.55, 0.0, 1.05), 52),
+    (15.5, (0.2, -4.4, 1.35), (0.0, 0.0, 1.1), 50),
+    (20.7, (0.0, -3.9, 1.3), (0.0, 0.0, 1.1), 54),
+    (21.1, (4.6, -2.6, 2.0), (0.5, 0.1, 1.2), 44),
+    (30.6, (4.0, -2.3, 2.4), (0.5, 0.2, 1.4), 46),
+    (30.9, (IC.x - 1.2, IC.y - 4.6, IC.z + 1.1), tuple(IC), 42),
+    (35.8, (IC.x + 0.6, IC.y - 4.2, IC.z + 0.8), tuple(IC), 44),
+    (36.1, (-3.6, -4.0, 1.4), (-0.9, -0.4, 0.8), 44),
+    (41.6, (-3.2, -3.4, 1.6), (-0.9, -0.4, 0.9), 46),
+    (41.9, (5.2, -4.4, 2.6), (0.0, 0.0, 1.1), 40),
+    (S.duration, (3.2, -5.6, 2.2), (0.0, 0.0, 1.1), 42),
+])
 S.save()

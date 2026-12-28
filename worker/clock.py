@@ -84,6 +84,16 @@ def calendar_tick(C, cal, now):
         last["produce"] = t
 
 
+def trends_tick(now):
+    """Trend scan once a day from 09:00 Pakistan time (04:00 UTC), before the 10:23 build session."""
+    stamp = os.path.join(BASE, "logs", "trends.last")
+    day = now.strftime("%Y-%m-%d")
+    if now.hour < 4 or (os.path.exists(stamp) and open(stamp).read().strip() == day):
+        return
+    if dispatch("trends.yml"):
+        open(stamp, "w").write(day)
+
+
 def alive(job):
     ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
     return any("worker/shorts.py" in l and job in l for l in ps.splitlines())
@@ -143,7 +153,7 @@ def main():
     log("clock started")
     while True:
         now = dt.datetime.now(dt.timezone.utc)
-        for name, fn in (("calendar", lambda: calendar_tick(C, cal, now)), ("render", lambda: render_tick(C, cal))):
+        for name, fn in (("calendar", lambda: calendar_tick(C, cal, now)), ("trends", lambda: trends_tick(now)), ("render", lambda: render_tick(C, cal))):
             try:
                 fn()
             except Exception as e:

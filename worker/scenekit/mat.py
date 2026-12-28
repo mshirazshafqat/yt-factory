@@ -138,3 +138,61 @@ def ice_real(tint=(0.86, 0.94, 1.0)):
     bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.15
     nt.links.new(nz2.outputs["Fac"], bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
     return m
+
+
+def ghost(S, objs, keys):
+    """Fade imported parts to see inside them. keys: [(time_s, alpha), ...]; alpha 1 = solid.
+    Each object gets its own copies of its materials, so other parts keep their look."""
+    fac = None
+    for o in objs:
+        for slot in o.material_slots:
+            if not slot.material:
+                continue
+            m = slot.material.copy()
+            slot.material = m
+            m.use_nodes = True
+            try:
+                m.surface_render_method = "BLENDED"
+            except Exception:
+                m.blend_method = "BLEND"
+            nt = m.node_tree
+            out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+            src = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
+            if src is None:
+                continue
+            tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+            mix = nt.nodes.new("ShaderNodeMixShader")
+            nt.links.new(tr.outputs[0], mix.inputs[1])
+            nt.links.new(src, mix.inputs[2])
+            nt.links.new(mix.outputs[0], out.inputs["Surface"])
+            for t, a in keys:
+                mix.inputs["Fac"].default_value = a
+                mix.inputs["Fac"].keyframe_insert("default_value", frame=S.f(t))
+            fac = mix
+    return fac
+
+
+def heat(S, objs, keys, colour=(1.0, 0.28, 0.04), max_strength=6.0):
+    """Make parts glow with heat. keys: [(time_s, 0..1), ...]."""
+    for o in objs:
+        for slot in o.material_slots:
+            if not slot.material:
+                continue
+            m = slot.material.copy()
+            slot.material = m
+            b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if not b:
+                continue
+            b.inputs["Emission Color"].default_value = (*colour, 1)
+            for t, k in keys:
+                b.inputs["Emission Strength"].default_value = k * max_strength
+                b.inputs["Emission Strength"].keyframe_insert("default_value", frame=S.f(t))
+
+
+def repaint(objs, colour, metallic=0.2, rough=0.35):
+    """Replace imported materials with plain paint (also removes printed logos or lettering)."""
+    m = principled("Paint%02x%02x%02x" % tuple(int(c * 255) for c in colour[:3]), colour, metallic, rough)
+    for o in objs:
+        for i in range(len(o.material_slots)):
+            o.material_slots[i].material = m
+    return m
