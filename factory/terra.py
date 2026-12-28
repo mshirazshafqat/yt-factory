@@ -323,14 +323,24 @@ def produce(sp, work):
     key = os.environ["PIXABAY_API_KEY"]
     plan = pick_footage(sp, work, key)
     clips = [normalise_clip(c, i, work, sp.get("grade")) for i, c in enumerate(plan)]
-    keep = [(cl, c) for cl, c in zip(clips, plan) if c["luma"] >= 28]  # drop clips that are nearly black
+    min_luma = sp.get("min_luma", 28)  # storms and night scenes are dark by nature, so their specs set it lower
+    keep = [(cl, c) for cl, c in zip(clips, plan) if c["luma"] >= min_luma]  # drop clips that are nearly black
     if len(keep) < len(plan):
         log(f"INFO  dropped {len(plan) - len(keep)} near-black clip(s)")
+    if len(keep) < 6:
+        raise RuntimeError(f"only {len(keep)} usable clips")
+    total = sum(c["shot"] for _, c in keep) - XF * (len(keep) - 1)
+    reuse = 0
+    while total < sp["duration_s"]:  # short on footage: show the best clips again rather than fail
+        cl, c = keep[reuse % len(keep)]
+        keep.append((cl, c))
+        total += c["shot"] - XF
+        reuse += 1
+    if reuse:
+        log(f"INFO  reused {reuse} clip(s) to reach {int(total)} s")
     clips, plan = [k[0] for k in keep], [k[1] for k in keep]
     durs = [c["shot"] for c in plan]
     total = sum(durs) - XF * (len(durs) - 1)
-    if total < sp["duration_s"]:
-        raise RuntimeError(f"footage too short after dropping dark clips: {int(total)} s")
     total = min(total, sp["duration_s"] + 30)
     sp["_total"] = total
     joined = os.path.join(work, "joined.mp4")
