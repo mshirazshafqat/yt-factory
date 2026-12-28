@@ -65,7 +65,15 @@ def main():
                 C.log(f"{'PASS' if ok else 'FAIL'}  {n}")
             url = f"https://youtu.be/{vid}"
             desc = f"Live: {url}\n\n" + (ev.get("description") or "")
-            C.set_state(cal, ev, "POSTED" if all(ok for _, ok in checks) else "CHECK", extra_desc=desc)
+            posted = all(ok for _, ok in checks)
+            C.set_state(cal, ev, "POSTED" if posted else "CHECK", extra_desc=desc)
+            old = meta.get("replaces")   # a remake: delete the old version only once the new one is live (Shiraz approved this)
+            if posted and old:
+                try:
+                    C.api("DELETE", f"{YT}/videos?id={old}", tok, raw=True)
+                    C.log("OK    old version deleted")
+                except Exception as e:
+                    C.log(f"FAIL  old version not deleted: {type(e).__name__}")
             C.log("RESULT  uploaded")
         except Exception as e:
             C.set_state(cal, ev, "FAILED")
