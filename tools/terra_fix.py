@@ -60,7 +60,7 @@ def main():
                       tags=[nk] + [t for t in sp["tags"] if t != kw][:7])
             sp["description"][0] = nk[0].upper() + nk[1:] + ": " + sp["description"][0].split(": ", 1)[-1]
         sp["sound_layers"] = [l for l in sp["sound_layers"] if not any(a in l["query"] for a in ANIMAL_Q)] or SOUND["rain"]
-        if sp["keyword"] in TITLES and not sp["title"].startswith(TITLES[sp["keyword"]].split(":")[0] + ": Calm ("):
+        if sp["keyword"] in TITLES:
             sp["title"] = TITLES[sp["keyword"]]
         if len(sp["title"]) > 60:
             sp["title"] = re.sub(r":[^:(]+\(", ": Calm (", sp["title"]) if len(re.sub(r":[^:(]+\(", ": Calm (", sp["title"])) <= 60 else sp["title"][:60]
