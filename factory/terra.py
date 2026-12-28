@@ -138,8 +138,45 @@ def commons_audio(query, allow_animals=False):
     return sorted(out, key=lambda x: -x["size"])
 
 
+def freesound_audio(query, allow_animals=False, min_s=30):
+    """Freesound field recordings, CC0 or CC BY only (needs FREESOUND_API_KEY). Uses the public HQ preview."""
+    key = os.environ.get("FREESOUND_API_KEY")
+    if not key:
+        return []
+    params = {"query": query, "page_size": 50, "token": key, "sort": "rating_desc",
+              "filter": f'duration:[{min_s} TO 3600] license:("Creative Commons 0" OR "Attribution")',
+              "fields": "id,name,tags,description,license,username,duration,previews,url"}
+    try:
+        data = json.loads(get("https://freesound.org/apiv2/search/text/?" + urllib.parse.urlencode(params)))
+    except Exception as e:
+        log(f"INFO  freesound search failed ({type(e).__name__})")
+        return []
+    out = []
+    for r in data.get("results", []):
+        lic = (r.get("license") or "").lower()
+        if "publicdomain/zero" in lic:
+            name = "CC0 1.0"
+        elif "/licenses/by/" in lic:
+            name = "CC BY " + (re.findall(r"/by/([\d.]+)", lic) or ["4.0"])[0]
+        else:
+            continue
+        hay = " ".join([r.get("name", ""), " ".join(r.get("tags", [])), r.get("description", "")]).lower() + " "
+        if any(w in hay for w in NOT_FIELD) or (not allow_animals and any(w in hay for w in ANIMALS)):
+            continue
+        words = set(re.findall(r"[a-z]+", (r.get("name", "") + " " + " ".join(r.get("tags", []))).lower()))
+        if not any(w in words or w + "s" in words for w in query.lower().split()):
+            continue
+        url = (r.get("previews") or {}).get("preview-hq-mp3")
+        if url:
+            out.append({"title": r["name"], "url": url, "page": r.get("url"), "licence": name,
+                        "artist": r.get("username", "Unknown"), "size": int(r.get("duration", 0) * 1000), "source": "Freesound"})
+    return sorted(out, key=lambda x: -x["size"])
+
+
 def build_layer(layer, work, total, idx, used):
-    for cand in commons_audio(layer["query"], layer.get("animals", False)):
+    allow = layer.get("animals", False)
+    cands = freesound_audio(layer["query"], allow, layer.get("min_s", 30)) + commons_audio(layer["query"], allow)
+    for cand in cands:
         if cand["url"] in used:
             continue
         src = download(cand["url"], os.path.join(work, f"snd{idx}" + os.path.splitext(cand["url"])[1]))
@@ -267,7 +304,7 @@ def description_text(sp, footage, sounds):
     lines = list(sp["description"]) + [""]
     lines.append("Footage: Pixabay (" + ", ".join(sorted({c['user'] for c in footage if c['user']})[:12]) + ").")
     for s in sounds:
-        lines.append(f"Sound: {s['title'].replace('File:', '')} by {s['artist']}, {s['licence']}, via Wikimedia Commons.")
+        lines.append(f"Sound: {s['title'].replace('File:', '')} by {s['artist']}, {s['licence']}, via {s.get('source', 'Wikimedia Commons')}.")
     lines += ["", "Made with 3D software and AI tools.", "", " ".join(sp["hashtags"])]
     return "\n\n".join(l for l in lines if l is not None).replace("\n\n\n\n", "\n\n")
 
@@ -278,7 +315,7 @@ def licences_csv(footage, sounds):
     for c in footage:
         w.writerow(["video", "Pixabay", c["page"], c["user"], "Pixabay Content License"])
     for s in sounds:
-        w.writerow(["audio", "Wikimedia Commons", s["page"], s["artist"], s["licence"]])
+        w.writerow(["audio", s.get("source", "Wikimedia Commons"), s["page"], s["artist"], s["licence"]])
     return buf.getvalue()
 
 
