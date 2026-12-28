@@ -343,11 +343,18 @@ def produce(sp, work):
     total = sum(durs) - XF * (len(durs) - 1)
     total = min(total, sp["duration_s"] + 30)
     sp["_total"] = total
+    import time as _t
+    t0 = _t.time()
     joined = os.path.join(work, "joined.mp4")
     join_with_dissolves(clips, durs, joined)
+    log(f"INFO  joined {len(clips)} clips in {int(_t.time() - t0)} s")
+    t0 = _t.time()
     sound, sounds = mix_sound(sp, work, total)
+    log(f"INFO  sound mixed in {int(_t.time() - t0)} s")
     final = os.path.join(work, "final.mp4")
+    t0 = _t.time()
     finish(joined, sound, sp, final)
+    log(f"INFO  final encode in {int(_t.time() - t0)} s")
     thumb = os.path.join(work, "thumb.jpg")
     thumbnail(clips[0], sp, thumb)
     sheet = os.path.join(work, "contact-sheet.jpg")
