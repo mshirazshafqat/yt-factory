@@ -67,6 +67,15 @@ def main():
             desc = f"Live: {url}\n\n" + (ev.get("description") or "")
             posted = all(ok for _, ok in checks)
             C.set_state(cal, ev, "POSTED" if posted else "CHECK", extra_desc=desc)
+            if posted and meta["channel"] in ("relax", "terra"):
+                from factory import xpost
+                if xpost.ready():
+                    try:
+                        hook = meta.get("x_text") or meta["title"]
+                        xpost.post(f"{hook}\n\n{url}")
+                        C.log("OK    posted to X")
+                    except Exception as e:
+                        C.log(f"FAIL  X post: {type(e).__name__} {getattr(e, 'code', '')}")
             old = meta.get("replaces")   # a remake: delete the old version only once the new one is live (Shiraz approved this)
             if posted and old:
                 try:

@@ -23,7 +23,10 @@ def main():
     channels, videos, daily, notes = [], [], [], []
     end = dt.date.today()
     start = end - dt.timedelta(days=28)
-    for key in ("terra", "ordinary", "machine"):
+    import os
+    for key in ("terra", "ordinary", "machine", "relax"):
+        if not os.environ.get(C.CHANNEL_TOKEN[key]):
+            continue
         tok = C.token(C.CHANNEL_TOKEN[key])
         ch = C.api("GET", f"{YT}/channels", tok, params={"part": "snippet,statistics,contentDetails", "mine": "true"})["items"][0]
         st = ch["statistics"]

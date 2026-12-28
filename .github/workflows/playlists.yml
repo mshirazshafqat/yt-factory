@@ -14,3 +14,8 @@ jobs:
           YT_REFRESH_TOKEN_TERRA: ${{ secrets.YT_REFRESH_TOKEN_TERRA }}
           YT_REFRESH_TOKEN_ORDINARY: ${{ secrets.YT_REFRESH_TOKEN_ORDINARY }}
           YT_REFRESH_TOKEN_MACHINE: ${{ secrets.YT_REFRESH_TOKEN_MACHINE }}
+          YT_REFRESH_TOKEN_RELAX: ${{ secrets.YT_REFRESH_TOKEN_RELAX }}
+          X_API_KEY: ${{ secrets.X_API_KEY }}
+          X_API_SECRET: ${{ secrets.X_API_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}

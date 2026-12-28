@@ -17,6 +17,9 @@ THEMES = {
     "ordinary": [("Everyday Science Explained in 3D", r"."),
                  ("Light and Colour Explained", r"sky|light|colou?r|rainbow|sunset"),
                  ("Water and Ice Science", r"water|ice|boil|freez")],
+    "relax": [("Breathing Exercises: Calm Down Fast", r"breath|breathe|sigh|4-7-8"),
+              ("Pomodoro Study With Me Timers", r"pomodoro|study"),
+              ("Guided Meditations", r"meditation|reset|relax")],
     "machine": [("How Machines Work in 3D", r"."),
                 ("Engines Explained", r"engine|turbo|diesel|jet|piston"),
                 ("How Cars Work", r"brake|car|gearbox|clutch|tyre|wheel|turbo")],
@@ -51,7 +54,10 @@ def members(tok, pid):
 
 
 def main():
+    import os
     for ch, themes in THEMES.items():
+        if not os.environ.get(C.CHANNEL_TOKEN[ch]):
+            continue
         tok = C.token(C.CHANNEL_TOKEN[ch])
         vids = uploads(tok)
         have = playlists(tok)

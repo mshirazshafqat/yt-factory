@@ -5,7 +5,7 @@ UA = {"User-Agent": "yt-factory/1.0 (+https://github.com/mshirazshafqat/yt-facto
 CAL = "https://www.googleapis.com/calendar/v3"
 DRIVE = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3"
-CHANNEL_TOKEN = {"terra": "YT_REFRESH_TOKEN_TERRA", "ordinary": "YT_REFRESH_TOKEN_ORDINARY", "machine": "YT_REFRESH_TOKEN_MACHINE"}
+CHANNEL_TOKEN = {"terra": "YT_REFRESH_TOKEN_TERRA", "ordinary": "YT_REFRESH_TOKEN_ORDINARY", "machine": "YT_REFRESH_TOKEN_MACHINE", "relax": "YT_REFRESH_TOKEN_RELAX"}
 SPEC_MARK = "---spec---"
 
 

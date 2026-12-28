@@ -260,6 +260,8 @@ def deliver(job, path, sheet, spec, results):
             "channel": spec["channel"], "slot": ev["start"].get("dateTime"), "files": {"video": vid}}
     if spec.get("replaces"):
         meta["replaces"] = spec["replaces"]
+    if spec.get("x_text"):
+        meta["x_text"] = spec["x_text"]
     C.drive_put_small("metadata.json", folder, json.dumps(meta, indent=2), "application/json")
     C.drive_put_small("script.md", folder, open(os.path.join(job, "script.txt")).read(), "text/markdown")
     C.drive_put_small("sources.md", folder, "\n\n".join(f"- {cl['claim']}\n  - " + "\n  - ".join(cl["sources"]) for cl in spec.get("claims", [])), "text/markdown")
