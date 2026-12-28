@@ -11,10 +11,11 @@ FPS = 24
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 # Backdrop gradient (centre, edge) and accent per channel, linear RGB
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets")
-HDRI = {"machine": "studio_small_09", "ordinary": "studio_small_09"}  # files in assets/hdri/<name>_2k.hdr (Poly Haven, CC0)
+HDRI = {"machine": "studio_small_09", "ordinary": "studio_small_09", "relax": "studio_small_09"}  # files in assets/hdri/<name>_2k.hdr (Poly Haven, CC0)
 PALETTE = {
     "machine": {"centre": (0.05, 0.03, 0.025), "edge": (0.004, 0.004, 0.005), "accent": (1.0, 0.10, 0.007)},
     "ordinary": {"centre": (0.02, 0.035, 0.06), "edge": (0.003, 0.004, 0.007), "accent": (1.0, 0.36, 0.0)},
+    "relax": {"centre": (0.012, 0.03, 0.04), "edge": (0.002, 0.004, 0.006), "accent": (0.25, 0.9, 0.85)},
 }
 GPU_EXPR = ("import bpy\np=bpy.context.preferences.addons['cycles'].preferences\np.compute_device_type='METAL'\n"
             "p.refresh_devices()\n[setattr(d,'use',d.type=='METAL') for d in p.devices]\n"

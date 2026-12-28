@@ -11,7 +11,7 @@ import imageio_ffmpeg
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 FONT_DIR = os.path.join(BASE, "worker", "fonts")
-ACCENT = {"ordinary": "&H0000A0FF&", "machine": "&H00145AFF&"}  # ASS colours are BGR: yellow-orange, orange
+ACCENT = {"ordinary": "&H0000A0FF&", "machine": "&H00145AFF&", "relax": "&H00D8E640&"}  # ASS colours are BGR: yellow-orange, orange
 
 
 def log(job, msg):
@@ -103,7 +103,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos({CAPTION_POS[0]},{CAPTION_POS[1]})}}{txt}")
     for lb in labels or []:
         x, y = int(1080 * lb.get("x", 0.5)), int(1920 * lb.get("y", 0.22))
-        lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150)}}{lb['text']}")
+        extra = (f"\\fs{int(lb['size'])}" if lb.get("size") else "") + ("\\3a&HFF&\\4a&HFF&\\bord0" if lb.get("plain") else "")
+        lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150){extra}}}{lb['text']}")
     path = os.path.join(job, "captions.ass")
     open(path, "w").write(head + "\n".join(lines) + "\n")
     return path
@@ -121,6 +122,13 @@ def assemble(job):
     sh([FF, "-y", "-i", os.path.join(job, "narration.wav"), "-af",
         f"loudnorm=I=-14:TP=-2:LRA=9:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,apad=pad_dur=1",
         "-ar", "48000", "-ac", "2", pre])
+    music = os.path.join(job, "music.wav")
+    if os.path.exists(music):   # soft music bed under the voice (Relaxation channel)
+        mixed = os.path.join(job, "audio_music.wav")
+        sh([FF, "-y", "-i", pre, "-i", music, "-filter_complex",
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={spec.get('music_gain', 0.22)}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0",
+            "-ar", "48000", "-ac", "2", mixed])
+        os.replace(mixed, pre)
     # loudnorm can land 1-2 LU low on short speech; measure and trim with a plain gain + safety limiter
     meas = sh([FF, "-i", pre, "-af", "ebur128=peak=true", "-f", "null", "-"])
     I = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", meas)[-1])
