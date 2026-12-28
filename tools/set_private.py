@@ -10,7 +10,10 @@ def main(channel, vid):
     if not v.get("items"):
         print("SET_PRIVATE not found")
         return
-    st = v["items"][0]["status"]
+    cur = v["items"][0]["status"]
+    keep = ("license", "embeddable", "publicStatsViewable", "selfDeclaredMadeForKids", "containsSyntheticMedia")
+    st = {k: cur[k] for k in keep if k in cur}
+    st.setdefault("selfDeclaredMadeForKids", False)
     st["privacyStatus"] = "private"
     C.api("PUT", "https://www.googleapis.com/youtube/v3/videos?part=status", tok, {"id": vid, "status": st})
     after = C.api("GET", f"https://www.googleapis.com/youtube/v3/videos?part=status&id={vid}", tok)["items"][0]["status"]["privacyStatus"]
