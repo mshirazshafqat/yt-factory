@@ -1,0 +1,19 @@
+name: delete-video
+on:
+  workflow_dispatch:
+    inputs:
+      channel: {description: "terra, ordinary or machine", required: true}
+      video_id: {description: "YouTube video id", required: true}
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m tools.delete_video "${{ inputs.channel }}" "${{ inputs.video_id }}"
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN_TERRA: ${{ secrets.YT_REFRESH_TOKEN_TERRA }}
+          YT_REFRESH_TOKEN_ORDINARY: ${{ secrets.YT_REFRESH_TOKEN_ORDINARY }}
+          YT_REFRESH_TOKEN_MACHINE: ${{ secrets.YT_REFRESH_TOKEN_MACHINE }}
