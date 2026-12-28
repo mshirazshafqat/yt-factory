@@ -22,7 +22,7 @@ C = Vector((0, 0, 1.2))
 COL = {"in": (0.25, 0.9, 0.85), "in2": (0.35, 1.0, 0.9), "hold": (0.62, 0.52, 1.0), "hold2": (0.62, 0.52, 1.0), "out": (0.3, 0.55, 1.0)}
 SMALL, BIG = 0.5, 1.0
 
-core_m = mat.principled("OrbCore", (0.2, 0.6, 0.6), 0.0, 0.25, emit=COL["in"], estr=2.0, unique=True)
+core_m = mat.principled("OrbCore", (0.05, 0.25, 0.25), 0.0, 0.25, emit=COL["in"], estr=1.0, unique=True)
 halo_m = mat.principled("OrbHalo", (0.1, 0.3, 0.3), 0.0, 0.5, emit=COL["in"], estr=0.8, alpha=0.12, unique=True)
 try:
     halo_m.surface_render_method = "BLENDED"
@@ -60,7 +60,7 @@ def step(fr, t):
     orb.scale = (s, s, s); halo.scale = (s * 1.05, s * 1.05, s * 1.05)
     orb.keyframe_insert("scale", frame=fr); halo.keyframe_insert("scale", frame=fr)
     c = colour_at(t)
-    for b, k in ((cb, 2.0 + 1.2 * (s - SMALL)), (hb, 0.6 + 0.6 * (s - SMALL))):
+    for b, k in ((cb, 0.9 + 0.8 * (s - SMALL)), (hb, 0.5 + 0.5 * (s - SMALL))):
         b.inputs["Emission Color"].default_value = (*c, 1)
         b.inputs["Emission Strength"].default_value = k
         b.inputs["Emission Color"].keyframe_insert("default_value", frame=fr)
@@ -71,7 +71,9 @@ S.bake(step, step=2)
 if tl["pattern"] == "box":
     h = 1.35
     corners = [C + Vector((-h, 0.3, -h)), C + Vector((-h, 0.3, h)), C + Vector((h, 0.3, h)), C + Vector((h, 0.3, -h))]
-    geo.tube_path(S, "Square", corners + [corners[0]], 0.012, mat.emissive((0.5, 0.8, 0.85), 1.2, name="SquareLine"))
+    line_m = mat.emissive((0.5, 0.8, 0.85), 1.2, name="SquareLine")
+    for i in range(4):   # one straight piece per side (a single curve would round the corners)
+        geo.tube_path(S, f"Side{i}", [corners[i], corners[(i + 1) % 4]], 0.012, line_m)
     dot = geo.sphere(S, "Dot", 0.07, mat.emissive((1.0, 1.0, 1.0), 6.0, name="DotGlow"), loc=tuple(corners[0]))
     def walk(fr, t):
         p = corners[0]

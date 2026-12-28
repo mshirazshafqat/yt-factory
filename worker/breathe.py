@@ -77,15 +77,15 @@ def main(job):
 
     track, words, beats, labels, phases = [], [], [], [], []
 
-    def place(text, at, beat):
+    def place(text, at, beat, caption=True):
         a, ws = clip(text)
         track.append((at, a))
-        for w in ws:
+        for w in ws if caption else []:
             words.append({"w": w["w"], "s": round(at + w["s"], 3), "e": round(at + w["e"], 3), "beat": beat})
         return at + len(a) / SR
 
     t = place(sp["hook_spoken"], 0.15, 0)
-    labels.append({"text": sp["hook_text"], "start": 0.0, "end": t + 0.3, "y": 0.16, "size": 78})
+    labels.append({"text": sp["hook_text"], "start": 0.0, "end": t + 0.3, "y": 0.15, "size": 96})
     beats.append({"beat": 0, "start": 0.0, "end": t, "text": sp["hook_spoken"]})
     t = place(sp.get("intro", "Follow the circle."), t + 0.35, 0) + 0.6
     for r in range(pat["rounds"]):
@@ -93,8 +93,8 @@ def main(job):
         for kind, n in pat["phases"]:
             place(CUE[kind], t, r + 1)
             for k in range(2, n + 1):
-                place(NUM[k - 1], t + k - 1, r + 1)
-            labels.append({"text": LABEL[kind], "start": round(t, 2), "end": round(t + n - 0.05, 2), "y": 0.2, "size": 64, "plain": True})
+                place(NUM[k - 1], t + k - 1, r + 1, caption=False)   # counts show as the big number in the orb
+            labels.append({"text": LABEL[kind], "start": round(t, 2), "end": round(t + n - 0.05, 2), "y": 0.2, "size": 80, "plain": True})
             for k in range(1, n + 1):
                 labels.append({"text": str(k), "start": round(t + k - 1, 2), "end": round(t + k - 0.08, 2), "y": 0.47, "size": 200, "plain": True})
             phases.append({"kind": kind, "start": round(t, 3), "end": round(t + n, 3)})

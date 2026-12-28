@@ -104,7 +104,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for lb in labels or []:
         x, y = int(1080 * lb.get("x", 0.5)), int(1920 * lb.get("y", 0.22))
         extra = (f"\\fs{int(lb['size'])}" if lb.get("size") else "") + ("\\3a&HFF&\\4a&HFF&\\bord0" if lb.get("plain") else "")
-        lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150){extra}}}{lb['text']}")
+        lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150){extra}}}{lb['text'].replace(chr(10), chr(92) + 'N')}")
     path = os.path.join(job, "captions.ass")
     open(path, "w").write(head + "\n".join(lines) + "\n")
     return path
