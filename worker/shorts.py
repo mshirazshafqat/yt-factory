@@ -270,7 +270,9 @@ def deliver(job, path, sheet, spec, results):
             f"To approve, rename this event so it starts with APPROVED.\n\n")
     human = re.sub(r"^Drive folder:.*?\n\n", "", C.human_part(ev), flags=re.S)
     sp_public = {k: v for k, v in spec.items() if k not in ("licences_csv",)}
-    C.set_state(cal, ev, "READY" if not failed else "CHECK", extra_desc=head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1))
+    # auto_approve is set only on posts Shiraz told us to schedule as soon as they are done
+    new_state = "CHECK" if failed else ("APPROVED" if spec.get("auto_approve") else "READY")
+    C.set_state(cal, ev, new_state, extra_desc=head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1))
     return link, failed
 
 
