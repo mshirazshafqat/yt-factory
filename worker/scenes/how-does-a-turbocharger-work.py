@@ -12,7 +12,7 @@ root, P = assets.import_model(S, BASE + "/assets/models/basic_turbo_charger.glb"
     credit='"Basic Turbo Charger" by Angus Whitburn (Sketchfab, CC BY 4.0) https://sketchfab.com/3d-models/basic-turbo-charger-414dd8615bb24b798807fd187cedfe73')
 part = lambda key: [o for n, o in P.items() if n.startswith(key)]
 comp_w, turb_w = part("Compressor_Turbine")[0], part("Exhaust_Turbine")[0]
-ex_house, comp_house = part("Exhaust_Housing"), part("Compressor_Housing") + part("Clip") + part("Bolt")
+ex_house, comp_house = part("Exhaust_Housing") + part("Dump_Piping"), part("Compressor_Housing") + part("Clip") + part("Bolt")
 
 AX = 1.11  # shaft height; the shaft runs along X
 TC, CC = Vector((-0.56, 0.01, AX)), Vector((0.45, 0.02, AX))
@@ -68,7 +68,7 @@ def boost_paths(n=16):
     for i in range(n):
         sp = around_x(CC, 0.25, 0.92, i * 0.4, i * 0.4 + 2 * math.pi * 0.9, 0.62, 0.66)
         end = sp[-1]
-        rise = [Vector((end.x, end.y * (1 - k / 8) + 0.55 * k / 8, end.z + 1.4 * k / 8)) for k in range(1, 9)]
+        rise = [Vector((end.x, end.y * (1 - k / 8) + 0.55 * k / 8, end.z + 0.9 * k / 8)) for k in range(1, 9)]
         out.append(sp + rise)
     return out
 
@@ -83,9 +83,9 @@ flow.streaks(S, "Boost3", boost_paths(12), colour=BOOST, strength=3.4, r=0.010, 
 
 # ---- wastegate: a bypass pipe with a flap that opens at 37 s ----
 steel = mat.steel()
-wg_path = [Vector((-0.6, -0.55, 0.15)), Vector((-0.95, -0.95, 0.35)), Vector((-1.35, -1.0, 0.8)), Vector((-1.45, -0.55, 1.1)), Vector((-1.4, 0.0, 1.1))]
-geo.tube_path(S, "Wastegate", wg_path, 0.085, steel)
-flap = geo.box(S, "Flap", (0.03, 0.2, 0.2), mat.brass(), loc=(-0.95, -0.95, 0.35))
+wg_path = [Vector((-0.6, 0.45, 0.12)), Vector((-0.9, 0.95, 0.3)), Vector((-1.25, 1.05, 0.75)), Vector((-1.4, 0.6, 1.1)), Vector((-1.35, 0.1, 1.12))]
+geo.tube_path(S, "Wastegate", wg_path, 0.06, steel)
+flap = geo.box(S, "Flap", (0.03, 0.2, 0.2), mat.brass(), loc=(-0.9, 0.95, 0.3))
 for t, a in ((0, 0.0), (36.8, 0.0), (37.4, 1.2), (41.6, 1.2), (42.2, 0.0)):
     flap.rotation_euler.z = a
     flap.keyframe_insert("rotation_euler", index=2, frame=S.f(t))
@@ -100,9 +100,10 @@ geo.box(S, "ICTankL", (0.35, 0.5, 1.4), alu, loc=(IC.x - 1.25, IC.y, IC.z), beve
 geo.box(S, "ICTankR", (0.35, 0.5, 1.4), alu, loc=(IC.x + 1.25, IC.y, IC.z), bevel=0.05)
 for k in range(26):
     geo.box(S, f"ICFin{k}", (2.15, 0.36, 0.012), alu, loc=(IC.x, IC.y, IC.z - 0.62 + k * 0.05))
-ic_in = [[Vector((IC.x - 3.0 + 0.0 * k, IC.y + 0.1 * math.sin(i), IC.z - 0.5 + i * 0.07)) + Vector((k * 0.3, 0, 0)) for k in range(21)] for i in range(14)]
-flow.streaks(S, "ICHot", [p[:11] for p in ic_in], colour=HOT, strength=3.0, t0=30.8, t1=36.0)
-flow.streaks(S, "ICCool", [p[10:] for p in ic_in], colour=AIR, strength=2.6, t0=30.8, t1=36.0)
+ic_in = [[Vector((IC.x - 3.0 + k * 0.3, IC.y - 0.25, IC.z - 0.55 + i * 0.085)) for k in range(21)] for i in range(14)]
+flow.streaks(S, "ICHot", [p[:10] for p in ic_in], colour=HOT, strength=4.0, r=0.014, t0=30.8, t1=36.0)
+flow.streaks(S, "ICCool", [p[11:] for p in ic_in], colour=AIR, strength=3.5, r=0.014, t0=30.8, t1=36.0)
+flow.streaks(S, "ICCore", [p[9:12] + [p[12]] for p in ic_in], colour=(0.9, 0.6, 0.5), strength=2.5, r=0.01, t0=30.8, t1=36.0)
 
 # ---- camera: one clear view per beat ----
 S.shots([
@@ -110,14 +111,14 @@ S.shots([
     (6.8, (3.6, -4.2, 2.2), (0.0, 0.0, 1.1), 46),
     (7.4, (-3.4, -3.3, 1.9), (-0.55, 0.0, 1.0), 48),
     (15.0, (-2.8, -2.7, 1.6), (-0.55, 0.0, 1.05), 52),
-    (15.5, (0.2, -4.4, 1.35), (0.0, 0.0, 1.1), 50),
-    (20.7, (0.0, -3.9, 1.3), (0.0, 0.0, 1.1), 54),
+    (15.5, (0.4, -5.6, 1.9), (0.0, 0.0, 1.1), 40),
+    (20.7, (0.1, -5.0, 1.7), (0.0, 0.0, 1.1), 44),
     (21.1, (4.6, -2.6, 2.0), (0.5, 0.1, 1.2), 44),
     (30.6, (4.0, -2.3, 2.4), (0.5, 0.2, 1.4), 46),
-    (30.9, (IC.x - 1.2, IC.y - 4.6, IC.z + 1.1), tuple(IC), 42),
-    (35.8, (IC.x + 0.6, IC.y - 4.2, IC.z + 0.8), tuple(IC), 44),
-    (36.1, (-3.6, -4.0, 1.4), (-0.9, -0.4, 0.8), 44),
-    (41.6, (-3.2, -3.4, 1.6), (-0.9, -0.4, 0.9), 46),
+    (30.9, (IC.x - 2.8, IC.y - 4.4, IC.z + 2.2), tuple(IC), 38),
+    (35.8, (IC.x + 1.6, IC.y - 4.4, IC.z + 1.8), tuple(IC), 40),
+    (36.1, (-4.2, -3.2, 2.6), (-0.9, 0.4, 0.8), 40),
+    (41.6, (-3.8, -2.6, 2.4), (-0.9, 0.4, 0.9), 42),
     (41.9, (5.2, -4.4, 2.6), (0.0, 0.0, 1.1), 40),
     (S.duration, (3.2, -5.6, 2.2), (0.0, 0.0, 1.1), 42),
 ])

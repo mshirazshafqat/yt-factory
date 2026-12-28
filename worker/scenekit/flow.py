@@ -88,6 +88,10 @@ def streaks(S, name, paths, colour=(0.45, 0.72, 1.0), strength=2.6, r=0.007, das
     t1 = S.duration if t1 is None else t1
     m = bpy.data.materials.new(S.P + name + "Flow")
     m.use_nodes = True
+    try:
+        m.surface_render_method = "BLENDED"  # EEVEE: true transparency, no dark dithering
+    except Exception:
+        m.blend_method = "BLEND"
     nt = m.node_tree
     nt.nodes.clear()
     tc, sep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeSeparateXYZ")
@@ -96,7 +100,7 @@ def streaks(S, name, paths, colour=(0.45, 0.72, 1.0), strength=2.6, r=0.007, das
     sub = nt.nodes.new("ShaderNodeMath"); sub.operation = "SUBTRACT"
     frc = nt.nodes.new("ShaderNodeMath"); frc.operation = "FRACT"
     dash = nt.nodes.new("ShaderNodeMapRange"); dash.interpolation_type = "SMOOTHSTEP"
-    dash.inputs["From Min"].default_value = 0.25; dash.inputs["From Max"].default_value = 1.0
+    dash.inputs["From Min"].default_value = 0.55  # short bright dashes, mostly clear tube; dash.inputs["From Max"].default_value = 1.0
     fade = nt.nodes.new("ShaderNodeMapRange"); fade.inputs["From Max"].default_value = fade_in
     both = nt.nodes.new("ShaderNodeMath"); both.operation = "MULTIPLY"
     gate = nt.nodes.new("ShaderNodeMath"); gate.operation = "MULTIPLY"
@@ -138,7 +142,9 @@ def streaks(S, name, paths, colour=(0.45, 0.72, 1.0), strength=2.6, r=0.007, das
         bm.to_mesh(me)
         bm.free()
         me.materials.append(m)
-        objs.append(S.link(bpy.data.objects.new(f"{S.P}{name}{i}", me)))
+        ob = S.link(bpy.data.objects.new(f"{S.P}{name}{i}", me))
+        ob.visible_shadow = False
+        objs.append(ob)
     return objs
 
 
