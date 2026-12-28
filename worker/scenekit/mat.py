@@ -105,3 +105,36 @@ ATOM = {"H": (0.95, 0.95, 0.95), "O": (0.85, 0.06, 0.04), "C": (0.08, 0.08, 0.09
 
 def atom(el):
     return principled(f"Atom_{el}", ATOM.get(el, (0.7, 0.7, 0.7)), 0, 0.25, coat=1.0)
+
+
+# ---- real refraction: use these only inside S.cycles_shot() ranges (EEVEE cannot see through them well) ----
+def _transmissive(name, tint, ior, rough):
+    m = principled(name, tint, 0, rough)
+    b = bsdf(m)
+    b.inputs["IOR"].default_value = ior
+    b.inputs["Transmission Weight"].default_value = 1.0
+    return m
+
+
+def glass_real(tint=(0.95, 0.97, 1.0)):
+    return _transmissive("GlassReal", tint, 1.5, 0.0)
+
+
+def water_real(tint=(0.55, 0.8, 0.95)):
+    return _transmissive("WaterReal", tint, 1.33, 0.01)
+
+
+def ice_real(tint=(0.86, 0.94, 1.0)):
+    """Clear ice: IOR 1.31, frosted patches (noise roughness) and a slightly melted surface (bump)."""
+    m = bpy.data.materials.get("SK_IceReal")
+    if m:
+        return m
+    m = _transmissive("IceReal", tint, 1.31, 0.06)
+    nt, b = m.node_tree, bsdf(m)
+    nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 6; nz.inputs["Detail"].default_value = 10
+    rr = nt.nodes.new("ShaderNodeMapRange"); rr.inputs["To Min"].default_value = 0.02; rr.inputs["To Max"].default_value = 0.22
+    nt.links.new(nz.outputs["Fac"], rr.inputs["Value"]); nt.links.new(rr.outputs["Result"], b.inputs["Roughness"])
+    nz2 = nt.nodes.new("ShaderNodeTexNoise"); nz2.inputs["Scale"].default_value = 30
+    bp = nt.nodes.new("ShaderNodeBump"); bp.inputs["Strength"].default_value = 0.15
+    nt.links.new(nz2.outputs["Fac"], bp.inputs["Height"]); nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
+    return m

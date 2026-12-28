@@ -10,6 +10,8 @@ from mathutils import Vector
 FPS = 24
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 # Backdrop gradient (centre, edge) and accent per channel, linear RGB
+ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets")
+HDRI = {"machine": "studio_small_09", "ordinary": "studio_small_09"}  # files in assets/hdri/<name>_2k.hdr (Poly Haven, CC0)
 PALETTE = {
     "machine": {"centre": (0.05, 0.03, 0.025), "edge": (0.004, 0.004, 0.005), "accent": (1.0, 0.10, 0.007)},
     "ordinary": {"centre": (0.02, 0.035, 0.06), "edge": (0.003, 0.004, 0.007), "accent": (1.0, 0.36, 0.0)},
@@ -45,12 +47,14 @@ def lerp(a, b, u):
 class Short:
     """One Short: scene, timeline from words.json, camera, lights, backdrop, save and stills."""
 
-    def __init__(self, channel, slug, job, prefix=None, tail=0.5, fresh=True):
+    def __init__(self, channel, slug, job, prefix=None, tail=0.5, fresh=True, engine="eevee", hdri=None):
         """fresh=True starts from an empty Blender file, so each Short's scene.blend holds only
         its own scene (small files, no name clashes). Earlier Shorts are already saved in their jobs."""
         if fresh:
             bpy.ops.wm.read_homefile(use_empty=True)
         self.channel, self.slug, self.job = channel, slug, job
+        self.engine, self.hdri = engine, hdri or HDRI.get(channel, "studio_small_09")
+        self.cycles_ranges, self.credits = [], []
         self.P = prefix or (slug.split("-")[0][:3].upper() + "_")
         words = json.load(open(os.path.join(job, "words.json")))
         self.duration = words["duration"] + tail
@@ -109,14 +113,25 @@ class Short:
     # ---------- look ----------
     def _render_settings(self):
         sc = self.sc
-        sc.render.engine = "CYCLES"
+        # New standard (29 Dec): EEVEE with ray tracing at native 1080x1920 (~3 s/frame on the M1 Pro).
+        # Cycles settings stay ready for the shots listed with cycles_shot() (water, glass, ice: ~20 s/frame).
+        sc.render.engine = "BLENDER_EEVEE" if self.engine == "eevee" else "CYCLES"
+        ee = sc.eevee
+        for attr, val in (("taa_render_samples", 64), ("use_raytracing", True), ("use_shadows", True),
+                          ("use_volumetric_shadows", True), ("volumetric_tile_size", "4")):
+            try:
+                setattr(ee, attr, val)
+            except Exception:
+                pass
+        sc.render.use_motion_blur = True
         sc.cycles.device = "GPU"
-        sc.cycles.samples = 32
+        sc.cycles.samples = 64  # ~18 s/frame at 1080p with denoising
         sc.cycles.use_denoising = True
         sc.cycles.denoiser = "OPENIMAGEDENOISE"
-        sc.cycles.max_bounces = 6
-        sc.cycles.transparent_max_bounces = 8
-        sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 720, 1280, 100
+        sc.cycles.max_bounces = 12
+        sc.cycles.transmission_bounces = 12
+        sc.cycles.transparent_max_bounces = 16
+        sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1080, 1920, 100
         sc.render.fps = FPS
         sc.frame_start, sc.frame_end = 1, self.frames
         sc.view_settings.view_transform = "AgX"
@@ -131,7 +146,26 @@ class Short:
         pal = PALETTE.get(self.channel, PALETTE["machine"])
         w = bpy.data.worlds.get(self.P + "World") or bpy.data.worlds.new(self.P + "World")
         w.use_nodes = True
-        w.node_tree.nodes["Background"].inputs["Color"].default_value = (*pal["edge"], 1)
+        wn = w.node_tree
+        wn.nodes.clear()
+        bg_cam = wn.nodes.new("ShaderNodeBackground")
+        bg_cam.inputs["Color"].default_value = (*pal["edge"], 1)
+        out = wn.nodes.new("ShaderNodeOutputWorld")
+        hdr = os.path.join(ASSETS, "hdri", f"{self.hdri}_2k.hdr")
+        if os.path.exists(hdr):  # studio light for lighting and reflections; the camera still sees a dark studio
+            env = wn.nodes.new("ShaderNodeTexEnvironment")
+            env.image = bpy.data.images.load(hdr, check_existing=True)
+            bg_env = wn.nodes.new("ShaderNodeBackground")
+            bg_env.inputs["Strength"].default_value = 1.0
+            self.hdri_strength = bg_env.inputs["Strength"]
+            lp, mix = wn.nodes.new("ShaderNodeLightPath"), wn.nodes.new("ShaderNodeMixShader")
+            wn.links.new(env.outputs["Color"], bg_env.inputs["Color"])
+            wn.links.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
+            wn.links.new(bg_env.outputs[0], mix.inputs[1])
+            wn.links.new(bg_cam.outputs[0], mix.inputs[2])
+            wn.links.new(mix.outputs[0], out.inputs["Surface"])
+        else:
+            wn.links.new(bg_cam.outputs[0], out.inputs["Surface"])
         self.sc.world = w
         me = bpy.data.meshes.new(self.P + "BackdropM")
         me.from_pydata([(-0.5, 0, -0.5), (0.5, 0, -0.5), (0.5, 0, 0.5), (-0.5, 0, 0.5)], [], [(0, 1, 2, 3)])
@@ -157,7 +191,7 @@ class Short:
         bd.visible_shadow = False
         self.backdrop = bd
 
-    def lights(self, key=900, rim=700, fill=220, centre=(0, 0, 1.2), tag=""):
+    def lights(self, key=450, rim=500, fill=120, centre=(0, 0, 1.2), tag="", in_reflections=True):
         """Camera-invisible three-point area lights around and aimed at centre."""
         out = []
         c = Vector(centre) - Vector((0, 0, 1.2))
@@ -171,6 +205,7 @@ class Short:
             o.location = loc
             o.rotation_euler = (Vector(centre) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
             o.visible_camera = False
+            o.visible_glossy = in_reflections  # set False for water and glass shots (no white blobs)
             out.append(o)
         return out
 
@@ -220,6 +255,16 @@ class Short:
             self.shots([(t, (centre[0] + radius * math.sin(a), centre[1] - radius * math.cos(a), height), centre, lens)])
             t += step
 
+    def cycles_shot(self, t0, t1):
+        """Render the frames between t0 and t1 (seconds) in Cycles: for water, glass and ice.
+        Keep it short: ~20 s per frame, so 8 s of Cycles costs about an hour."""
+        self.cycles_ranges.append([self.f(t0), self.f(t1)])
+
+    def credit(self, text):
+        """Attribution for a CC BY model, texture or sound; goes into the YouTube description."""
+        if text not in self.credits:
+            self.credits.append(text)
+
     # ---------- output ----------
     def save(self):
         set_scene(self.sc)
@@ -229,6 +274,11 @@ class Short:
         if os.path.exists(spec_p):
             sp = json.load(open(spec_p))
             sp["frames"] = self.frames
+            sp["native"] = True
+            sp["engine"] = self.engine
+            sp["cycles_ranges"] = self.cycles_ranges
+            if self.credits:
+                sp["credits"] = self.credits
             json.dump(sp, open(spec_p, "w"), indent=1)
         return path
 
@@ -236,7 +286,11 @@ class Short:
         """Render test stills on the GPU from the saved file (run save() first). Returns file paths."""
         d = os.path.join(self.job, "stills")
         os.makedirs(d, exist_ok=True)
-        subprocess.run([BLENDER, "-b", os.path.join(self.job, "scene.blend"), "--python-expr", GPU_EXPR,
-                        "-o", os.path.join(d, f"{tag}_####"), "-F", "JPEG", "-f", ",".join(str(x) for x in frames)],
-                       capture_output=True, text=True, timeout=timeout)
+        cyc = [x for x in frames if any(a <= x <= b for a, b in self.cycles_ranges)]
+        rest = [x for x in frames if x not in cyc]
+        for group, expr in ((cyc, GPU_EXPR + "\nbpy.context.scene.render.engine='CYCLES'"), (rest, GPU_EXPR)):
+            if group:
+                subprocess.run([BLENDER, "-b", os.path.join(self.job, "scene.blend"), "--python-expr", expr,
+                                "-o", os.path.join(d, f"{tag}_####"), "-F", "JPEG", "-f", ",".join(str(x) for x in group)],
+                               capture_output=True, text=True, timeout=timeout)
         return [os.path.join(d, f"{tag}_{x:04d}.jpg") for x in frames]

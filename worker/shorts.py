@@ -46,8 +46,16 @@ def render(job):
            "s.cycles.device='GPU'\n"
            "s.render.use_overwrite=False\n"
            "print('GPU_ON',[d.name for d in p.devices if d.use])")
-    sh([BLENDER, "-b", os.path.join(job, "scene.blend"), "--python-expr", gpu,
-        "-o", os.path.join(frames, "f_####"), "-F", "JPEG", "-a"])
+    out = ["-o", os.path.join(frames, "f_####"), "-F", "JPEG"]
+    blend = os.path.join(job, "scene.blend")
+    spec = json.load(open(os.path.join(job, "spec.json")))
+    # New standard (29 Dec): EEVEE for the Short, Cycles only for the frame ranges listed in
+    # spec["cycles_ranges"] (water, glass, ice). Cycles ranges go first; the EEVEE pass then skips them.
+    for a, b in spec.get("cycles_ranges", []):
+        cyc = gpu + "\ns.render.engine='CYCLES'"
+        sh([BLENDER, "-b", blend, "--python-expr", cyc] + out + ["-s", str(a), "-e", str(b), "-a"])
+        log(job, f"cycles frames {a}-{b} done")
+    sh([BLENDER, "-b", blend, "--python-expr", gpu] + out + ["-a"])
     n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
     log(job, f"render done: {n} frames in {(time.time() - t) / 60:.1f} min")
     return n
@@ -122,8 +130,10 @@ def assemble(job):
         sh([FF, "-y", "-i", pre, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false", "-ar", "48000", "-ac", "2", fixed])
         os.replace(fixed, pre)
         log(job, f"audio trim {gain:+.1f} dB (was {I:.1f} LUFS, peak {P:.1f})")
-    haze = spec.get("haze", 0.35)
-    fc = (f"[0:v]scale=1080:1920:flags=lanczos,unsharp=5:5:0.6,format=gbrp,split=2[base][hl];"
+    native = spec.get("native", False)  # native 1080x1920 frames: no sharpening, lighter haze
+    haze = spec.get("haze", 0.12 if native else 0.35)
+    sharpen = "" if native else "unsharp=5:5:0.6,"
+    fc = (f"[0:v]scale=1080:1920:flags=lanczos,{sharpen}format=gbrp,split=2[base][hl];"
           f"[hl]curves=all='0/0 0.70/0 1/1',gblur=sigma=26[bloom];"
           f"[base][bloom]blend=all_mode=screen:all_opacity={spec.get('bloom', 0.6)}[b1];"
           f"[1:v]format=gbrp,gblur=sigma=80[hz];[b1][hz]blend=all_mode=screen:all_opacity={haze},"
@@ -195,7 +205,7 @@ def deliver(job, path, sheet, spec, results):
     name = re.sub(r"\s+", " ", re.sub(r"[^\w\s.\-]", "", spec["title"].replace(":", " -"))).strip()
     vid = C.drive_put_big(path, f"{name}.mp4", folder, "video/mp4")
     C.drive_put_big(sheet, "contact-sheet.jpg", folder, "image/jpeg")
-    desc = "\n\n".join(spec["description"] + ["Sources: " + "; ".join(sorted({s for cl in spec.get("claims", []) for s in cl["sources"]}))[:1500],
+    desc = "\n\n".join(spec["description"] + ["Credits: " + "; ".join(spec["credits"])] * bool(spec.get("credits")) + ["Sources: " + "; ".join(sorted({s for cl in spec.get("claims", []) for s in cl["sources"]}))[:1500],
                                               "Made with 3D software and AI tools.", " ".join(spec["hashtags"])])
     meta = {"title": spec["title"], "description": desc, "tags": spec.get("tags", []), "category": spec.get("category"),
             "channel": spec["channel"], "slot": ev["start"].get("dateTime"), "files": {"video": vid}}

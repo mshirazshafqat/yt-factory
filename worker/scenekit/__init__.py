@@ -7,9 +7,11 @@ Use inside Blender (MCP or background):
     ... build with sk.geo / sk.mech / sk.mol / sk.flow ...
     S.shots([...]); S.save(); S.stills([...])
 
-Speed rules (measured on the M1 Pro GPU at 720x1280, 32 samples):
-  metal/plastic scenes ~4 s/frame; real glass/water transmission 3-4x slower.
-  Use sk.mat.glass_fake / water_fake (alpha + fresnel + emission) instead of transmission.
+New standard (29 Dec), measured on the M1 Pro:
+  EEVEE with ray tracing, native 1080x1920, studio HDRI: ~3 s/frame. This is the default.
+  Cycles 64 samples + denoise: ~18 s/frame (36 s at 128). Only for water, glass and ice: S.cycles_shot(t0, t1), keep it under 8 s,
+  with sk.mat.ice_real / water_real / glass_real and S.lights(in_reflections=False).
+  Real models first (sk.assets), code-built shapes only for simple parts. Gas and liquid flow: sk.flow.streaks.
 """
-from . import core, mat, geo, mech, mol, flow  # noqa: F401
+from . import core, mat, geo, mech, mol, flow, assets  # noqa: F401
 from .core import Short, ss, smooth, lerp  # noqa: F401
