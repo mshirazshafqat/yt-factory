@@ -59,7 +59,7 @@ def pick_footage(sp, work, key):
         shot = min(c["dur"], 40)
         plan.append(dict(c, shot=shot))
         total += shot - XF
-        if total >= target + 10:
+        if total >= target + 75:  # spare for clips dropped as too dark
             break
     if total < target:
         raise RuntimeError(f"not enough footage: {len(plan)} clips cover {int(total)} s of {target} s")
@@ -98,7 +98,21 @@ def join_with_dissolves(clips, durs, out):
 
 
 # ---------- sound ----------
-def commons_audio(query):
+NOT_FIELD = ("podcast", "episode", "edition", "music", "song", "isrc", "album", "remix", "speech", "talk", "interview",
+             "radio", "lecture", "poem", "reading", "librivox", "news", "voice", "spoken", "orchestra", "piano", "guitar",
+             "synth", "composition", "kevin macleod", "soundtrack", "theme", "track ", "(ia ", "ia_", "sermon", "audiobook")
+ANIMALS = ("frog", "toad", "croak", "peeper", "bird", "birdsong", "owl", "cricket", "insect", "cicada", "katydid", "dog",
+           "bark", "cat ", "cow", "sheep", "goat", "rooster", "chicken", "duck", "goose", "geese", "monkey", "wolf",
+           "animal", "wildlife", "bat ", "bee ", "bees", "mosquito", "whale", "seal ", "gull", "parrot", "crow", "pigeon",
+           "horse", "pig ", "elephant", "lion", "chorus", "chirp", "tweet", "coyote", "loon", "heron",
+           "bioacoustica", "xeno-canto", "orthoptera", "species", "taxon", "fauna", "zoolog")
+
+
+def _text(em, key):
+    return re.sub(r"<[^>]+>", " ", em.get(key, {}).get("value", "")).lower()
+
+
+def commons_audio(query, allow_animals=False):
     params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 40,
               "gsrsearch": f"{query} filetype:audio", "prop": "imageinfo", "iiprop": "url|extmetadata|size"}
     data = json.loads(get("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)))
@@ -110,13 +124,22 @@ def commons_audio(query):
         if not lic or any(x in lic for x in ("sa", "nc", "nd", "gfdl")) or not any(lic.startswith(o) for o in OK_LICENCES):
             continue
         artist = re.sub(r"<[^>]+>", "", em.get("Artist", {}).get("value", "")).strip()
+        hay = " ".join([p["title"].lower().replace("_", " "), artist.lower(), _text(em, "ImageDescription"),
+                        _text(em, "Categories"), _text(em, "ObjectName")]) + " "
+        if any(w in hay for w in NOT_FIELD):
+            continue  # talk, music and podcasts are not nature recordings
+        if not allow_animals and any(w in hay for w in ANIMALS):
+            continue  # calm channel: no croaks, barks or bird calls unless the layer asks for them
+        title_words = set(re.findall(r"[a-z]+", p["title"].lower()))
+        if not any(w in title_words or w + "s" in title_words for w in query.lower().split()):
+            continue  # the file name itself must be about the sound we want
         out.append({"title": p["title"], "url": ii.get("url"), "page": ii.get("descriptionurl"), "licence": em.get("LicenseShortName", {}).get("value", ""),
                     "artist": artist or "Unknown", "size": ii.get("size", 0)})
     return sorted(out, key=lambda x: -x["size"])
 
 
 def build_layer(layer, work, total, idx, used):
-    for cand in commons_audio(layer["query"]):
+    for cand in commons_audio(layer["query"], layer.get("animals", False)):
         if cand["url"] in used:
             continue
         src = download(cand["url"], os.path.join(work, f"snd{idx}" + os.path.splitext(cand["url"])[1]))
@@ -269,6 +292,8 @@ def produce(sp, work):
     clips, plan = [k[0] for k in keep], [k[1] for k in keep]
     durs = [c["shot"] for c in plan]
     total = sum(durs) - XF * (len(durs) - 1)
+    if total < sp["duration_s"]:
+        raise RuntimeError(f"footage too short after dropping dark clips: {int(total)} s")
     total = min(total, sp["duration_s"] + 30)
     sp["_total"] = total
     joined = os.path.join(work, "joined.mp4")
