@@ -95,6 +95,21 @@ def trends_tick(now):
         dispatch("playlists.yml")   # playlists appear once a theme has 3 public videos
 
 
+def dashboard_tick(C, cal):
+    """Live status for the dashboard every minute; YouTube numbers from GitHub every 30 minutes."""
+    import dashboard
+    t = time.time()
+    if t - last.get("dash", 0) >= 55:
+        ids = dashboard.write_all(C, cal)
+        last["dash"] = t
+        idp = os.path.join(BASE, "logs", "dashboard-ids.json")
+        if not os.path.exists(idp):
+            json.dump(ids, open(idp, "w"))
+    if t - last.get("stats", 0) >= 1800:
+        if dispatch("stats.yml"):
+            last["stats"] = t
+
+
 def alive(job):
     ps = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
     return any("worker/shorts.py" in l and job in l for l in ps.splitlines())
@@ -154,7 +169,7 @@ def main():
     log("clock started")
     while True:
         now = dt.datetime.now(dt.timezone.utc)
-        for name, fn in (("calendar", lambda: calendar_tick(C, cal, now)), ("trends", lambda: trends_tick(now)), ("render", lambda: render_tick(C, cal))):
+        for name, fn in (("calendar", lambda: calendar_tick(C, cal, now)), ("trends", lambda: trends_tick(now)), ("dashboard", lambda: dashboard_tick(C, cal)), ("render", lambda: render_tick(C, cal))):
             try:
                 fn()
             except Exception as e:
