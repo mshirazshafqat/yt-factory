@@ -43,7 +43,7 @@ def main():
     srv = http.server.HTTPServer(("localhost", 8765), H)
     url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
         "client_id": c["client_id"], "redirect_uri": REDIRECT, "response_type": "code", "scope": SCOPES,
-        "access_type": "offline", "prompt": "consent", "state": state})
+        "access_type": "offline", "prompt": "select_account consent", "state": state})
     webbrowser.open(url)
     print("Browser opened for Google sign-in. Waiting up to 10 minutes...", flush=True)
     srv.timeout = 600
