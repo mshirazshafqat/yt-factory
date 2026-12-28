@@ -1,0 +1,14 @@
+name: terra-outro
+on: {workflow_dispatch: {}}
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get -qq install -y ffmpeg >/dev/null && pip install -q pillow
+      - run: python3 -m tools.terra_outro
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}

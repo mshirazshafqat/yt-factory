@@ -6,6 +6,7 @@ import glob, json, math, os, re, subprocess, sys, time
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(BASE, "worker"))
+sys.path.insert(0, BASE)
 import imageio_ffmpeg
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
@@ -144,7 +145,55 @@ def assemble(job):
         "-i", pre, "-filter_complex", fc, "-map", "[v]", "-map", "2:a", "-t", str(dur),
         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "24", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out])
     log(job, f"assembled {dur:.1f}s")
+    if spec.get("outro", True):
+        add_outro(job, out)
     return out, spec, words
+
+
+OUTRO_LINE = "Thanks for watching! Like and subscribe for more."
+
+
+def job_voice(job):
+    reg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(job)), "voice_rotation.json")))
+    slug = os.path.basename(os.path.abspath(job))
+    for u in reg["used"]:
+        if u.split(":")[0] == slug:
+            return u.split(":")[1]
+    return "am_michael"
+
+
+def add_outro(job, main):
+    """Append the like-and-subscribe end card: last frame blurred and darkened, animated buttons, the same voice."""
+    import numpy as np
+    import soundfile as sf
+    from kokoro import KPipeline
+    from factory import outro
+    voice = job_voice(job)
+    pipe = KPipeline(lang_code=voice[0])
+    a = np.concatenate([np.asarray(r.audio.numpy() if hasattr(r.audio, "numpy") else r.audio) for r in pipe(OUTRO_LINE, voice=voice)])
+    vo = os.path.join(job, "outro_voice.wav")
+    sf.write(vo, np.concatenate([np.zeros(int(24000 * 0.35), dtype=np.float32), a]), 24000)
+    dur = max(3.5, round(0.35 + len(a) / 24000 + 0.5, 2))
+    ov_dir = os.path.join(job, "outro")
+    outro.frames(ov_dir, "short", fps=24, seconds=dur)
+    last = os.path.join(job, "outro_bg.png")
+    sh([FF, "-y", "-sseof", "-0.15", "-i", main, "-frames:v", "1", last])
+    clip = os.path.join(job, "outro.mp4")
+    sh([FF, "-y", "-loop", "1", "-framerate", "24", "-t", str(dur), "-i", last,
+        "-framerate", "24", "-i", os.path.join(ov_dir, "ov_%04d.png"), "-i", vo,
+        "-filter_complex", "[0:v]gblur=sigma=18,eq=brightness=-0.18:saturation=0.8,format=rgba[bg];"
+                           "[bg][1:v]overlay=eof_action=repeat,format=yuv420p[v];"
+                           "[2:a]loudnorm=I=-14:TP=-2,aresample=48000,aformat=channel_layouts=stereo,apad[a]",
+        "-map", "[v]", "-map", "[a]", "-t", str(dur), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "24",
+        "-c:a", "aac", "-b:a", "192k", clip])
+    out = os.path.join(job, "final_outro.mp4")
+    sh([FF, "-y", "-i", main, "-i", clip, "-filter_complex",
+        "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a];[a]alimiter=limit=0.84:level=false[a2]",
+        "-map", "[v]", "-map", "[a2]", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "24",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out])
+    os.replace(out, main)
+    log(job, f"outro added ({dur:.1f}s, voice {voice})")
+    return main
 
 
 def qc(job, path, spec, words):

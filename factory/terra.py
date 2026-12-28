@@ -234,10 +234,18 @@ def mix_sound(sp, work, total):
 
 # ---------- finishing ----------
 def finish(video, sound, sp, out):
+    from . import outro
     txt = sp["overlay_text"].replace(":", r"\:").replace("'", "")
-    vf = (f"drawtext=fontfile={FONT}:text='{txt}':fontsize=64:fontcolor=white:alpha='if(lt(t,3.5),1,max(0,1-(t-3.5)/1.5))':"
-          f"x=(w-text_w)/2:y=h*0.78:shadowcolor=black@0.6:shadowx=2:shadowy=2,fade=t=in:d=2,fade=t=out:st={sp['_total'] - 10}:d=10")
-    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", sound, "-vf", vf, "-map", "0:v", "-map", "1:a",
+    # like-and-subscribe card over the last 22 s (lower left; the right side stays free for end-screen buttons)
+    ov_dir = os.path.join(os.path.dirname(out), "outro")
+    outro.frames(ov_dir, "terra", fps=24, seconds=4.0)
+    st = max(0, sp["_total"] - 22)
+    vf = (f"[0:v]drawtext=fontfile={FONT}:text='{txt}':fontsize=64:fontcolor=white:alpha='if(lt(t,3.5),1,max(0,1-(t-3.5)/1.5))':"
+          f"x=(w-text_w)/2:y=h*0.78:shadowcolor=black@0.6:shadowx=2:shadowy=2[t];"
+          f"[2:v]setpts=PTS+{st}/TB[ov];[t][ov]overlay=eof_action=repeat:enable='gte(t,{st})',"
+          f"fade=t=in:d=2,fade=t=out:st={sp['_total'] - 6}:d=6[v]")
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", sound, "-framerate", "24", "-i", os.path.join(ov_dir, "ov_%04d.png"),
+        "-filter_complex", vf, "-map", "[v]", "-map", "1:a",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", "-shortest", out])
 
