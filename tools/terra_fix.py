@@ -60,8 +60,8 @@ def main():
                       tags=[nk] + [t for t in sp["tags"] if t != kw][:7])
             sp["description"][0] = nk[0].upper() + nk[1:] + ": " + sp["description"][0].split(": ", 1)[-1]
         sp["sound_layers"] = [l for l in sp["sound_layers"] if not any(a in l["query"] for a in ANIMAL_Q)] or SOUND["rain"]
+        sp.pop("min_luma", None)  # keep the normal darkness rule: dark clips showed as black gaps; short footage is now reused instead
         if any(w in sp["keyword"] for w in ("storm", "thunder", "night", "fire")):
-            sp["min_luma"] = 16  # dark by nature: keep moody clips
             extra = ["rain clouds", "storm sky", "rainy night", "lightning night", "dark forest rain", "cloudy sky"]
             sp["footage_queries"] = list(dict.fromkeys(sp["footage_queries"] + extra))
         if sp["keyword"] in TITLES:
