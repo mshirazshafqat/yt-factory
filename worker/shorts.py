@@ -46,6 +46,7 @@ def render(job):
            "s=bpy.context.scene\n"
            "s.cycles.device='GPU'\n"
            "s.render.use_overwrite=False\n"
+           "s.eevee.taa_render_samples=min(s.eevee.taa_render_samples,40)\n"
            "print('GPU_ON',[d.name for d in p.devices if d.use])")
     out = ["-o", os.path.join(frames, "f_####"), "-F", "JPEG"]
     blend = os.path.join(job, "scene.blend")
@@ -279,12 +280,17 @@ def deliver(job, path, sheet, spec, results):
     failed = [r for r in results if not r[1]]
     link = f"https://drive.google.com/drive/folders/{folder}"
     head = (f"Drive folder: {link}\nQuality gate: {'all checks passed' if not failed else str(len(failed)) + ' check(s) failed, see qc-report.txt'}\n"
-            f"To approve, rename this event so it starts with APPROVED.\n\n")
+            f"Approved automatically after rendering; the upload time is set from when the render finished.\n\n")
     human = re.sub(r"^Drive folder:.*?\n\n", "", C.human_part(ev), flags=re.S)
     sp_public = {k: v for k, v in spec.items() if k not in ("licences_csv",)}
-    # auto_approve is set only on posts Shiraz told us to schedule as soon as they are done
-    new_state = "CHECK" if failed else ("APPROVED" if spec.get("auto_approve") else "READY")
-    C.set_state(cal, ev, new_state, extra_desc=head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1))
+    # Shiraz, 29 Dec: no approval step. A video that passes the quality gate uploads as soon
+    # as it is rendered; one that fails stays CHECK for a fix.
+    desc = head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1)
+    if failed:
+        C.set_state(cal, ev, "CHECK", extra_desc=desc)
+    else:
+        when = C.approve_after_render(cal, ev, spec["channel"], extra_desc=desc)
+        log(job, f"APPROVED, upload at {when.isoformat()}")
     return link, failed
 
 
@@ -299,7 +305,7 @@ def main(cmd, job):
             log(job, f"{'PASS' if ok else 'FAIL'}  {n}: {d}")
         if cmd in ("run", "assemble") and spec.get("event_id"):
             link, failed = deliver(job, path, sheet, spec, results)
-            log(job, f"DELIVERED {'READY' if not failed else 'CHECK'}")
+            log(job, f"DELIVERED {'APPROVED' if not failed else 'CHECK'}")
         log(job, "WORKER_DONE")
     except Exception as e:
         log(job, f"WORKER_FAILED {type(e).__name__}: {str(e)[:300]}")

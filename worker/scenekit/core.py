@@ -118,7 +118,7 @@ class Short:
         # Cycles settings stay ready for the shots listed with cycles_shot() (water, glass, ice: ~20 s/frame).
         sc.render.engine = "BLENDER_EEVEE" if self.engine == "eevee" else "CYCLES"
         ee = sc.eevee
-        for attr, val in (("taa_render_samples", 64), ("use_raytracing", True), ("use_shadows", True),
+        for attr, val in (("taa_render_samples", 40), ("use_raytracing", True), ("use_shadows", True),
                           ("use_volumetric_shadows", True), ("volumetric_tile_size", "4")):
             try:
                 setattr(ee, attr, val)

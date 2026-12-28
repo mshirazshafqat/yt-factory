@@ -156,9 +156,9 @@ def render_tick(C, cal):
             slot = ev["start"].get("dateTime", "9999")
         except Exception:
             slot = "9999"
-        waiting.append((slot, job, sp))
+        waiting.append(((0 if sp.get("priority") else 1), slot, job, sp))   # priority jobs jump the queue
     if waiting:
-        slot, job, sp = sorted(waiting)[0]
+        _, slot, job, sp = sorted(waiting, key=lambda w: (w[0], w[1]))[0]
         launch(job, sp)
 
 

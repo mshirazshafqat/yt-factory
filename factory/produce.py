@@ -67,10 +67,13 @@ def main():
                     f"To approve, rename this event so it starts with APPROVED.\n\n")
             human = re.sub(r"^Drive folder:.*?\n\n", "", C.human_part(ev), flags=re.S)
             desc = head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp, indent=1)
-            C.set_state(cal, ev, "READY" if not failed else "CHECK", extra_desc=desc)
+            if failed:
+                C.set_state(cal, ev, "CHECK", extra_desc=desc)
+            else:   # no approval step: upload once made, spaced from the channel's last upload
+                C.approve_after_render(cal, ev, (C.spec(ev) or {}).get("channel", "terra"), extra_desc=desc)
             for name_, ok, detail in out["qc"]:
                 C.log(f"{'PASS' if ok else 'FAIL'}  {name_}: {detail}")
-            C.log("RESULT  video saved to Drive, event marked " + ("READY" if not failed else "CHECK"))
+            C.log("RESULT  video saved to Drive, event marked " + ("APPROVED" if not failed else "CHECK"))
         except Exception as e:
             C.set_state(cal, ev, "FAILED")
             C.log(f"FAIL  production stopped: {type(e).__name__}: {str(e)[:120]}")

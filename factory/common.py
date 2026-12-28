@@ -201,3 +201,33 @@ def spec(ev):
 
 def human_part(ev):
     return (ev.get("description", "") or "").split(SPEC_MARK, 1)[0].rstrip()
+
+
+# Minimum time between two uploads on the same channel. Renders decide when a video is
+# ready; this only stops a burst of finished renders landing on one channel at once.
+UPLOAD_GAP_H = {"terra": 20, "ordinary": 3, "machine": 3, "relax": 3}
+
+
+def approve_after_render(cal, ev, channel, extra_desc=None):
+    """Marks a finished video APPROVED and moves its event to the first upload time that
+    is at least 10 minutes from now and UPLOAD_GAP_H after that channel's latest upload."""
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    gap = _dt.timedelta(hours=UPLOAD_GAP_H.get(channel, 3))
+    latest = None
+    for e in events(cal, (now - gap).isoformat(), (now + _dt.timedelta(days=30)).isoformat()):
+        if e["id"] == ev["id"] or state(e) not in ("APPROVED", "UPLOADING", "POSTED"):
+            continue
+        if ((spec(e) or {}).get("channel")) != channel:
+            continue
+        t = _dt.datetime.fromisoformat(e["start"]["dateTime"].replace("Z", "+00:00"))
+        latest = t if latest is None or t > latest else latest
+    when = now + _dt.timedelta(minutes=10)
+    if latest and latest + gap > when:
+        when = latest + gap
+    when = when.replace(second=0, microsecond=0)
+    st = ev["start"]["dateTime"]; en = ev["end"]["dateTime"]
+    dur = _dt.datetime.fromisoformat(en.replace("Z", "+00:00")) - _dt.datetime.fromisoformat(st.replace("Z", "+00:00"))
+    patch_event(cal, ev["id"], start={"dateTime": when.isoformat()}, end={"dateTime": (when + dur).isoformat()})
+    set_state(cal, ev, "APPROVED", extra_desc=extra_desc)
+    return when
