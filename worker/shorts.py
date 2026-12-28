@@ -59,6 +59,9 @@ def ass_time(s):
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
 
 
+CAPTION_POS = (540, 1740)  # bottom band of the frame, as Shiraz asked (28 Dec); centred horizontally
+
+
 def captions(job, words, labels, channel):
     acc = ACCENT.get(channel, "&H0000A0FF&")
     head = f"""[Script Info]
@@ -88,7 +91,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for wi, w in enumerate(card):
             end = card[wi + 1]["s"] if wi + 1 < len(card) else card_end
             txt = " ".join((f"{{\\c{acc}}}{x['w'].upper()}{{\\c&H00FFFFFF&}}" if j == wi else x["w"].upper()) for j, x in enumerate(card))
-            lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos(500,1160)}}{txt}")
+            lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos({CAPTION_POS[0]},{CAPTION_POS[1]})}}{txt}")
     for lb in labels or []:
         x, y = int(1080 * lb.get("x", 0.5)), int(1920 * lb.get("y", 0.22))
         lines.append(f"Dialogue: 1,{ass_time(lb['start'])},{ass_time(lb['end'])},Label,,0,0,0,,{{\\pos({x},{y})\\fad(150,150)}}{lb['text']}")
@@ -181,6 +184,9 @@ def deliver(job, path, sheet, spec, results):
     os.environ["GOOGLE_REFRESH_TOKEN_WORKSPACE"] = json.load(open(os.path.join(BASE, "secrets", "google-token.json")))["refresh_token"]
     sys.path.insert(0, BASE)
     from factory import common as C
+    if not spec.get("description"):
+        # Shorts SEO: the narration itself is the description (keyword in the first sentence)
+        spec["description"] = [b.replace("\n", " ").strip() for b in open(os.path.join(job, "script.txt")).read().split("\n\n") if b.strip()]
     cfg = C.config()
     cal = cfg["calendar"]
     ev = C.api("GET", f"{C.CAL}/calendars/{C.urllib.parse.quote(cal)}/events/{spec['event_id']}", C.ws())
