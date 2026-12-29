@@ -8,10 +8,10 @@ on:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m tools.fetch_sound "${{ inputs.query }}" "${{ inputs.count }}" "${{ inputs.min_s }}"
+      - run: python3 -u -m tools.fetch_sound "${{ inputs.query }}" "${{ inputs.count }}" "${{ inputs.min_s }}"
         env:
           FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
