@@ -95,9 +95,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     # cards of up to 3 words, broken at punctuation
     cards, cur = [], []
-    for w in words:
+    for i, w in enumerate(words):
         cur.append(w)
-        if len(cur) == 3 or re.search(r"[.,!?;:]$", w["w"]):
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        # break at 3 words, at punctuation, at a new beat, or at a pause (a sentence end inside a beat)
+        if (len(cur) == 3 or re.search(r"[.,!?;:]$", w["w"]) or nxt is None
+                or nxt.get("beat") != w.get("beat") or nxt["s"] - w["e"] > 0.12):
             cards.append(cur); cur = []
     if cur:
         cards.append(cur)
