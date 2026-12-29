@@ -305,7 +305,7 @@ def deliver(job, path, sheet, spec, results):
     name = re.sub(r"\s+", " ", re.sub(r"[^\w\s.\-]", "", spec["title"].replace(":", " -"))).strip()
     vid = C.drive_put_big(path, f"{name}.mp4", folder, "video/mp4")
     C.drive_put_big(sheet, "contact-sheet.jpg", folder, "image/jpeg")
-    desc = "\n\n".join(spec["description"] + ["Credits: " + "; ".join(spec["credits"])] * bool(spec.get("credits")) + ["Sources: " + "; ".join(sorted({s for cl in spec.get("claims", []) for s in cl["sources"]}))[:1500],
+    desc = "\n\n".join(spec["description"] + (["Credits: " + "; ".join(spec["credits"])] if spec.get("credits") else []) + ["Sources: " + "; ".join(sorted({s for cl in spec.get("claims", []) for s in cl["sources"]}))[:1500],
                                               "Made with 3D software and AI tools.", " ".join(spec["hashtags"])])
     meta = {"title": spec["title"], "description": desc, "tags": spec.get("tags", []), "category": spec.get("category"),
             "channel": spec["channel"], "slot": ev["start"].get("dateTime"), "files": {"video": vid}}
