@@ -1,0 +1,19 @@
+name: fetch-sound
+on:
+  workflow_dispatch:
+    inputs:
+      query: {description: "Freesound search", required: true, default: "rain window"}
+      count: {description: "How many", required: false, default: "3"}
+      min_s: {description: "Minimum seconds", required: false, default: "120"}
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m tools.fetch_sound "${{ inputs.query }}" "${{ inputs.count }}" "${{ inputs.min_s }}"
+        env:
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN_WORKSPACE: ${{ secrets.GOOGLE_REFRESH_TOKEN_WORKSPACE }}

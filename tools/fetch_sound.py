@@ -1,0 +1,26 @@
+"""Fetch CC0 field recordings from Freesound (key is a GitHub secret) into Drive "00 Planning/assets/sounds",
+so the Mac can download them. Usage: python3 -m tools.fetch_sound "<query>" [count] [min_seconds]"""
+import json, os, sys, tempfile, urllib.request
+from factory import common as C
+from factory import terra
+
+def main(query, count=3, min_s=120):
+    cands = [c for c in terra.freesound_audio(query, allow_animals=False, min_s=min_s) if c["licence"] == "CC0 1.0"]
+    if not cands:
+        print("NO_CC0_MATCH"); return
+    root = C.api("GET", f"{C.DRIVE}/files", C.ws(), params={"q": "name = 'YT Factory' and 'root' in parents and trashed = false", "fields": "files(id)"})["files"][0]["id"]
+    planning = C.drive_find("00 Planning", root)
+    sounds = C.drive_folder("sounds", C.drive_folder("assets", planning))
+    index = []
+    for i, c in enumerate(cands[:count]):
+        name = f"{query.replace(' ', '-')}-{i + 1}.mp3"
+        tmp = os.path.join(tempfile.mkdtemp(), name)
+        req = urllib.request.Request(c["url"], headers={"User-Agent": "yt-factory/1.0"})
+        open(tmp, "wb").write(urllib.request.urlopen(req, timeout=120).read())
+        C.drive_put_big(tmp, name, sounds, "audio/mpeg")
+        index.append({"file": name, "title": c["title"], "artist": c["artist"], "licence": c["licence"], "page": c["page"], "seconds": c["size"] // 1000})
+        print("SOUND_OK", name, c["licence"], c["size"] // 1000, "s", c["page"])
+    C.drive_put_small(f"{query.replace(' ', '-')}.json", sounds, json.dumps(index, indent=1), "application/json")
+
+if __name__ == "__main__":
+    main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 3, int(sys.argv[3]) if len(sys.argv) > 3 else 120)
