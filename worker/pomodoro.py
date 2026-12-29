@@ -70,20 +70,22 @@ def cards(job, plan, total, w=1920, h=1080, step=1):
     return d_
 
 # ---------- sound ----------
+RAIN_FILE = os.path.join(BASE, "assets", "sounds", "rain", "rain-window-2.mp3")   # CC0, Federico_Casazza, freesound 561408
+
+def lufs(x):
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lufs.wav"); sf.write(p, np.asarray(x, np.float32), SR)
+    o = subprocess.run([FF, "-hide_banner", "-nostats", "-i", p, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
+    os.remove(p); import re; return float(re.search(r"I:\s+(-?[\d.]+)", o.split("Summary:")[1]).group(1))
+
+def rain_loop(path=RAIN_FILE, xfade=8):
+    """Real recording, ends trimmed, end crossfaded into the start so it tiles with no seam. Mono, -20 LUFS."""
+    tmp = path + ".wav"; sh([FF, "-y", "-loglevel", "error", "-i", path, "-ac", "1", "-ar", str(SR), tmp])
+    x, _ = sf.read(tmp); os.remove(tmp); x = x[2 * SR:-2 * SR]; X = xfade * SR; L = len(x) - X
+    t = np.linspace(0, np.pi / 2, X); loop = x[:L].copy(); loop[:X] = x[L:L + X] * np.cos(t) + x[:X] * np.sin(t)
+    return (loop * 10 ** ((-20 - lufs(loop)) / 20)).astype(np.float32)
+
 def rain(seconds, seed=3):
-    """Steady rain on glass: pink-ish noise bed plus random droplet ticks. Synthesised, no licences."""
-    rng = np.random.default_rng(seed); n = int(seconds * SR)
-    white = rng.standard_normal(n).astype(np.float32)
-    f = np.fft.rfft(white); fr = np.fft.rfftfreq(n, 1 / SR); fr[0] = 1
-    shape = 1 / np.sqrt(fr) * (fr > 120) * np.exp(-fr / 9000)
-    bed = np.fft.irfft(f * shape, n).astype(np.float32); bed /= np.abs(bed).max()
-    ticks = np.zeros(n, np.float32); k = rng.integers(0, n - 2000, int(seconds * 45))
-    env = np.exp(-np.arange(1200) / 140).astype(np.float32)
-    for p in k:
-        g = rng.uniform(0.05, 0.35); ticks[p:p + 1200] += env * g * rng.standard_normal(1200).astype(np.float32)
-    mix = bed * 0.55 + np.convolve(ticks, np.ones(6) / 6, "same") * 0.6
-    swell = 1 + 0.12 * np.sin(2 * np.pi * np.arange(n) / SR / 37.0)
-    mix = (mix * swell).astype(np.float32); return mix / np.abs(mix).max() * 0.5
+    loop = rain_loop(); return loop[np.arange(int(seconds * SR)) % len(loop)]
 
 def chime(seconds=2.2):
     t = np.arange(int(seconds * SR)) / SR; e = np.exp(-t * 2.2)
@@ -98,15 +100,18 @@ def voice(text, v="af_heart"):
     return (a[idx] * 0.8).astype(np.float32)
 
 def audio(job, plan, total, v="af_heart"):
-    out = rain(total) * 0.6
-    ch = chime()
+    bed = rain(total); vo = np.zeros_like(bed); keep = np.zeros_like(bed); ch = chime()
+    def put(sig, at):
+        e = min(len(bed), at + len(sig)); vo[at:e] += sig[:e - at]; keep[at:e] = 1
     for mode, a, b, i in plan:
-        s = int(a * SR); out[s:s + len(ch)] += ch[: len(out) - s]
-        if mode == "BREAK":
-            vo = voice(f"Break. {BREAKS[i % len(BREAKS)]}", v); s2 = s + int(1.4 * SR); out[s2:s2 + len(vo)] += vo[: len(out) - s2]
-        elif i > 0:
-            vo = voice("Back to focus.", v); s2 = s + int(1.4 * SR); out[s2:s2 + len(vo)] += vo[: len(out) - s2]
-    out = np.clip(out, -0.95, 0.95); p = os.path.join(job, "audio.wav"); sf.write(p, np.stack([out, out], 1), SR); return p
+        s = int(a * SR); put(ch, s)
+        if mode == "BREAK": put(voice(f"Break. {BREAKS[i % len(BREAKS)]}", v), s + int(1.4 * SR))
+        elif i > 0: put(voice("Back to focus.", v), s + int(1.4 * SR))
+    vo *= 10 ** ((-13 - lufs(vo[keep > 0])) / 20)                              # voice about 7 dB over the rain
+    duck = 1 - 0.35 * np.convolve(keep, np.ones(SR // 4) / (SR // 4), "same")   # rain dips about 4 dB under voice
+    out = bed * duck + vo; out *= 10 ** ((-18 - lufs(out)) / 20)
+    out = (np.tanh(out / 0.89) * 0.89).astype(np.float32)                        # soft limit, peaks under -1 dBFS
+    p = os.path.join(job, "audio.wav"); sf.write(p, np.stack([out, out], 1), SR); return p
 
 def build(job, t0=0, t1=None, loop_file=None, size=(1920, 1080)):
     spec = json.load(open(os.path.join(job, "spec.json"))) if os.path.exists(os.path.join(job, "spec.json")) else {}
