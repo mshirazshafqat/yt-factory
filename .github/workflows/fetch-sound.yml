@@ -8,7 +8,7 @@ on:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: python3 -u -m tools.fetch_sound "${{ inputs.query }}" "${{ inputs.count }}" "${{ inputs.min_s }}"

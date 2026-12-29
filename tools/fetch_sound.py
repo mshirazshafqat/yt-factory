@@ -7,7 +7,7 @@ from factory import terra
 def main(query, count=3, min_s=120):
     print("SEARCH", query, flush=True)
     cands = [c for c in terra.freesound_audio(query, allow_animals=False, min_s=min_s)
-             if c["licence"] == "CC0 1.0" and c["size"] <= 1200 * 1000]   # 3-20 min: long previews stall on download
+             if c["licence"] == "CC0 1.0" and c["size"] <= 480 * 1000]   # 3-8 min: the Freesound CDN serves about 75 KB/s
     print("CANDIDATES", len(cands), flush=True)
     if not cands:
         print("NO_CC0_MATCH"); return
@@ -20,7 +20,7 @@ def main(query, count=3, min_s=120):
         tmp = os.path.join(tempfile.mkdtemp(), name)
         print("DOWNLOAD", i + 1, c["size"] // 1000, "s", flush=True)
         import subprocess
-        r = subprocess.run(["curl", "-sSfL", "--max-time", "150", "--retry", "2", "-A", "yt-factory/1.0", "-o", tmp, c["url"]])
+        r = subprocess.run(["curl", "-sSfL", "--max-time", "540", "--retry", "2", "-A", "yt-factory/1.0", "-o", tmp, c["url"]])
         if r.returncode or not os.path.exists(tmp) or os.path.getsize(tmp) < 100000:
             print("DOWNLOAD_FAILED", i + 1, flush=True); continue
         print("UPLOAD", i + 1, os.path.getsize(tmp) // 1024, "KB", flush=True)
