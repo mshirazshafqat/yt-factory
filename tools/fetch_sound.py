@@ -6,7 +6,8 @@ from factory import terra
 
 def main(query, count=3, min_s=120):
     print("SEARCH", query, flush=True)
-    cands = [c for c in terra.freesound_audio(query, allow_animals=False, min_s=min_s) if c["licence"] == "CC0 1.0"]
+    cands = [c for c in terra.freesound_audio(query, allow_animals=False, min_s=min_s)
+             if c["licence"] == "CC0 1.0" and c["size"] <= 1200 * 1000]   # 3-20 min: long previews stall on download
     print("CANDIDATES", len(cands), flush=True)
     if not cands:
         print("NO_CC0_MATCH"); return
@@ -17,9 +18,11 @@ def main(query, count=3, min_s=120):
     for i, c in enumerate(cands[:count]):
         name = f"{query.replace(' ', '-')}-{i + 1}.mp3"
         tmp = os.path.join(tempfile.mkdtemp(), name)
-        req = urllib.request.Request(c["url"], headers={"User-Agent": "yt-factory/1.0"})
         print("DOWNLOAD", i + 1, c["size"] // 1000, "s", flush=True)
-        open(tmp, "wb").write(urllib.request.urlopen(req, timeout=120).read())
+        import subprocess
+        r = subprocess.run(["curl", "-sSfL", "--max-time", "150", "--retry", "2", "-A", "yt-factory/1.0", "-o", tmp, c["url"]])
+        if r.returncode or not os.path.exists(tmp) or os.path.getsize(tmp) < 100000:
+            print("DOWNLOAD_FAILED", i + 1, flush=True); continue
         print("UPLOAD", i + 1, os.path.getsize(tmp) // 1024, "KB", flush=True)
         C.drive_put_big(tmp, name, sounds, "audio/mpeg")
         index.append({"file": name, "title": c["title"], "artist": c["artist"], "licence": c["licence"], "page": c["page"], "seconds": c["size"] // 1000})
