@@ -51,6 +51,11 @@ def render(job):
     out = ["-o", os.path.join(frames, "f_####"), "-F", "JPEG"]
     blend = os.path.join(job, "scene.blend")
     spec = json.load(open(os.path.join(job, "spec.json")))
+    if spec.get("formula"):   # Shorts formula (29 Dec): shot plan, own cameras, tracked labels
+        sh([BLENDER, "-b", blend, "--python", os.path.join(BASE, "worker", "shotplan.py"), "--", job])
+        n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
+        log(job, f"render done: {n} frames in {(time.time() - t) / 60:.1f} min")
+        return n
     # New standard (29 Dec): EEVEE for the Short, Cycles only for the frame ranges listed in
     # spec["cycles_ranges"] (water, glass, ice). Cycles ranges go first; the EEVEE pass then skips them.
     for a, b in spec.get("cycles_ranges", []):
@@ -72,8 +77,9 @@ def ass_time(s):
 CAPTION_POS = (540, 1740)  # bottom band of the frame, as Shiraz asked (28 Dec); centred horizontally
 
 
-def captions(job, words, labels, channel):
+def captions(job, words, labels, channel, formula=False):
     acc = ACCENT.get(channel, "&H0000A0FF&")
+    cap_font, cap_size, cap_out, pos = ("Inter", 92, 8, (540, 1450)) if formula else ("Space Grotesk Light", 96, 7, CAPTION_POS)
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -81,7 +87,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,Space Grotesk Light,96,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,7,3,5,60,170,0,1
+Style: Cap,{cap_font},{cap_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,{-1 if formula else 0},0,0,0,100,100,0,0,1,{cap_out},3,5,60,170,0,1
 Style: Label,Inter,54,&H00FFFFFF,&H00FFFFFF,&H00141414,&HC8141414,-1,0,0,0,100,100,0,0,3,14,0,5,60,170,0,1
 
 [Events]
@@ -101,7 +107,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for wi, w in enumerate(card):
             end = card[wi + 1]["s"] if wi + 1 < len(card) else card_end
             txt = " ".join((f"{{\\c{acc}}}{x['w'].upper()}{{\\c&H00FFFFFF&}}" if j == wi else x["w"].upper()) for j, x in enumerate(card))
-            lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos({CAPTION_POS[0]},{CAPTION_POS[1]})}}{txt}")
+            lines.append(f"Dialogue: 0,{ass_time(w['s'])},{ass_time(end)},Cap,,0,0,0,,{{\\pos({pos[0]},{pos[1]})}}{txt}")
     for lb in labels or []:
         x, y = int(1080 * lb.get("x", 0.5)), int(1920 * lb.get("y", 0.22))
         extra = (f"\\fs{int(lb['size'])}" if lb.get("size") else "") + ("\\3a&HFF&\\4a&HFF&\\bord0" if lb.get("plain") else "")
@@ -116,7 +122,8 @@ def assemble(job):
     spec = json.load(open(os.path.join(job, "spec.json")))
     words = json.load(open(os.path.join(job, "words.json")))
     dur = round(words["duration"] + 0.4, 2)
-    ass = captions(job, words["words"], spec.get("labels"), spec["channel"])
+    formula = bool(spec.get("formula"))
+    ass = captions(job, words["words"], spec.get("labels"), spec["channel"], formula=formula)
     pre = os.path.join(job, "audio.wav")
     m = sh([FF, "-i", os.path.join(job, "narration.wav"), "-af", "loudnorm=I=-14:TP=-2:LRA=9:print_format=json", "-f", "null", "-"])
     j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
@@ -130,6 +137,15 @@ def assemble(job):
             f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={spec.get('music_gain', 0.22)}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0",
             "-ar", "48000", "-ac", "2", mixed])
         os.replace(mixed, pre)
+    if formula:   # synthesised whooshes on the cuts, soft hum and whine under the voice
+        import sfx
+        lab = json.load(open(os.path.join(job, "labels.json")))
+        fx = sfx.make(os.path.join(job, "sfx.wav"), dur + 1, lab["cuts"], whine=spec.get("whine", True))
+        mixed = os.path.join(job, "audio_sfx.wav")
+        sh([FF, "-y", "-i", pre, "-i", fx, "-filter_complex",
+            f"[1:a]volume={spec.get('sfx_gain', 0.3)}[f];[0:a][f]amix=inputs=2:duration=first:normalize=0",
+            "-ar", "48000", "-ac", "2", mixed])
+        os.replace(mixed, pre)
     # loudnorm can land 1-2 LU low on short speech; measure and trim with a plain gain + safety limiter
     meas = sh([FF, "-i", pre, "-af", "ebur128=peak=true", "-f", "null", "-"])
     I = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", meas)[-1])
@@ -140,6 +156,28 @@ def assemble(job):
         sh([FF, "-y", "-i", pre, "-af", f"volume={gain:.2f}dB,alimiter=limit=0.84:level=false", "-ar", "48000", "-ac", "2", fixed])
         os.replace(fixed, pre)
         log(job, f"audio trim {gain:+.1f} dB (was {I:.1f} LUFS, peak {P:.1f})")
+    out = os.path.join(job, "final.mp4")
+    if formula:   # labels and glow drawn per frame, then a clean encode (no haze or bloom)
+        import overlay
+        from PIL import Image
+        lab = json.load(open(os.path.join(job, "labels.json")))["frames"]
+        fx_dir = os.path.join(job, "frames_fx"); os.makedirs(fx_dir, exist_ok=True)
+        font = os.path.join(FONT_DIR, "inter-800.ttf")
+        for fp in sorted(glob.glob(os.path.join(job, "frames", "f_*.jpg"))):
+            i = int(os.path.basename(fp)[2:6])
+            im = Image.open(fp).convert("RGB")
+            for colour in spec.get("glow", [[25, 190, 255], [255, 110, 20]]):
+                im = overlay.glow(im, tuple(colour))
+            im = overlay.labels(im, lab.get(str(i), []), font)
+            im.save(os.path.join(fx_dir, os.path.basename(fp)), quality=95)
+        sh([FF, "-y", "-framerate", "24", "-i", os.path.join(fx_dir, "f_%04d.jpg"), "-i", pre,
+            "-filter_complex", f"[0:v]format=yuv420p,subtitles={ass}:fontsdir={FONT_DIR}[v]", "-map", "[v]", "-map", "1:a",
+            "-t", str(dur), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-r", "24", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", out])
+        log(job, f"assembled {dur:.1f}s (formula)")
+        if spec.get("outro", True):
+            add_outro(job, out)
+        return out, spec, words
     native = spec.get("native", False)  # native 1080x1920 frames: no sharpening, lighter haze
     haze = spec.get("haze", 0.12 if native else 0.35)
     sharpen = "" if native else "unsharp=5:5:0.6,"
@@ -210,7 +248,8 @@ def qc(job, path, spec, words):
     info = sh([FF, "-i", path, "-vf", "blackdetect=d=0.5:pix_th=0.05", "-af", "ebur128=peak=true", "-f", "null", "-"])
     d = re.findall(r"Duration: (\d+):(\d+):([\d.]+)", info)
     dur = int(d[0][0]) * 3600 + int(d[0][1]) * 60 + float(d[0][2]) if d else 0
-    res.append(("Duration 40-90 s", 40 <= dur <= 90, f"{dur:.1f} s"))
+    lo_d, hi_d = spec.get("dur_range", [40, 90])
+    res.append((f"Duration {lo_d}-{hi_d} s", lo_d <= dur <= hi_d, f"{dur:.1f} s"))
     res.append(("Resolution 1080x1920", "1080x1920" in info, ""))
     blacks = [float(x) for x in re.findall(r"black_start:([\d.]+)", info)]
     res.append(("No black gaps", not blacks, f"{len(blacks)} found"))
