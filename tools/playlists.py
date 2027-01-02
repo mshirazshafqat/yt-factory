@@ -87,8 +87,12 @@ def main():
                     inside = members(tok, pid)
                 for v, t in match:
                     if v not in inside:
-                        C.api("POST", f"{YT}/playlistItems?part=snippet", tok, {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": v}}})
-                        C.log(f"OK    {ch}: added to '{title}'")
+                        try:
+                            C.api("POST", f"{YT}/playlistItems?part=snippet", tok, {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": v}}})
+                            C.log(f"OK    {ch}: added to '{title}'")
+                        except C.ApiError as e:
+                            if "409" not in str(e):   # 409 alreadyExists: the video is in the playlist already
+                                raise
             except C.ApiError as e:   # one playlist failing must not stop the others
                 failures += 1
                 C.log(f"FAIL  {ch}: '{title}': {e}")
