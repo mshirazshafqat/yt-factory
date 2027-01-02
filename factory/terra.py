@@ -67,6 +67,24 @@ def pick_footage(sp, work, key):
     return plan
 
 
+BLACK_VF = "blackdetect=d=0.5:pix_th=0.06"   # the same settings the QC check uses
+MIN_CLEAN_S = 6.0
+
+
+def black_spans(path, margin=0.4):
+    r = subprocess.run(["ffmpeg", "-i", path, "-vf", BLACK_VF, "-an", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return [(max(0.0, float(a) - margin), float(b) + margin) for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", r)]
+
+
+def longest_clean_span(spans, dur):
+    edges, t, best = sorted(spans), 0.0, (0.0, 0.0)
+    for s, e in edges + [(dur, dur)]:
+        if s - t > best[1] - best[0]:
+            best = (t, s)
+        t = max(t, e)
+    return best
+
+
 def normalise_clip(c, i, work, grade):
     raw = download(c["url"], os.path.join(work, f"raw{i}.mp4"))
     out = os.path.join(work, f"n{i:03d}.mp4")
@@ -77,6 +95,21 @@ def normalise_clip(c, i, work, grade):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", out])
     os.remove(raw)
     c["shot"] = probe_duration(out)
+    # Dark-clip filter (2 Jan 2027): the QC's own black detector runs on every clip. A clip with black
+    # stretches is cut to its longest clean part; if that is too short it is dropped later (c["black"]).
+    blk = black_spans(out)
+    c["black"] = 0.0
+    if blk:
+        a, b = longest_clean_span(blk, c["shot"])
+        if b - a >= MIN_CLEAN_S:
+            cut = out.replace(".mp4", "c.mp4")
+            sh(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{a:.2f}", "-i", out, "-t", f"{b - a:.2f}", "-an",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", cut])
+            os.replace(cut, out)
+            c["shot"] = probe_duration(out)
+            c["black"] = sum(e - s for s, e in black_spans(out))
+        else:
+            c["black"] = sum(e - s for s, e in blk)
     st = subprocess.run(["ffmpeg", "-i", out, "-vf", "fps=1,signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-f", "null", "-"], capture_output=True, text=True).stderr
     ys = [float(x) for x in re.findall(r"YAVG=([\d.]+)", st)]
     c["luma"] = sum(ys) / len(ys) if ys else 0
@@ -363,9 +396,9 @@ def produce(sp, work):
     plan = pick_footage(sp, work, key)
     clips = [normalise_clip(c, i, work, sp.get("grade")) for i, c in enumerate(plan)]
     min_luma = sp.get("min_luma", 28)  # storms and night scenes are dark by nature, so their specs set it lower
-    keep = [(cl, c) for cl, c in zip(clips, plan) if c["luma"] >= min_luma]  # drop clips that are nearly black
+    keep = [(cl, c) for cl, c in zip(clips, plan) if c["luma"] >= min_luma and c.get("black", 0) == 0]  # no dark or black-gap clips
     if len(keep) < len(plan):
-        log(f"INFO  dropped {len(plan) - len(keep)} near-black clip(s)")
+        log(f"INFO  dropped {len(plan) - len(keep)} dark clip(s)")
     if len(keep) < 6:
         raise RuntimeError(f"only {len(keep)} usable clips")
     total = sum(c["shot"] for _, c in keep) - XF * (len(keep) - 1)
