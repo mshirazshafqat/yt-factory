@@ -138,8 +138,16 @@ def launch(job, sp, resume=False):
 def render_tick(C, cal):
     waiting = []
     for job in sorted(glob.glob(os.path.join(JOBS, "*"))):
-        need = ("spec.json", "scene.blend", "narration.wav")
-        if not os.path.isdir(job) or os.path.exists(os.path.join(job, "HOLD")) or not all(os.path.exists(os.path.join(job, n)) for n in need):
+        if not os.path.isdir(job) or os.path.exists(os.path.join(job, "HOLD")):
+            continue
+        need = ("spec.json", "narration.wav", "words.json")
+        if not all(os.path.exists(os.path.join(job, n)) for n in need):
+            continue
+        try:   # three.js jobs (Ordinary, Explained from 2 Jan 2027) have no scene.blend
+            three = json.load(open(os.path.join(job, "spec.json"))).get("engine") == "threejs"
+        except ValueError:
+            continue
+        if not three and not os.path.exists(os.path.join(job, "scene.blend")):
             continue
         logp = os.path.join(job, "worker.log")
         text = open(logp).read() if os.path.exists(logp) else None

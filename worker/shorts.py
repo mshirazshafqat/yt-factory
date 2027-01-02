@@ -14,6 +14,8 @@ FONT_DIR = os.path.join(BASE, "worker", "fonts")
 ACCENT = {"ordinary": "&H0000A0FF&", "machine": "&H00145AFF&", "relax": "&H00D8E640&"}  # ASS colours are BGR: yellow-orange, orange
 
 
+NODE = os.path.join(BASE, "env", "node", "node-v22.12.0-darwin-arm64", "bin", "node")
+
 def log(job, msg):
     line = time.strftime("%H:%M:%S ") + msg
     print(line, flush=True)
@@ -51,6 +53,14 @@ def render(job):
     out = ["-o", os.path.join(frames, "f_####"), "-F", "JPEG"]
     blend = os.path.join(job, "scene.blend")
     spec = json.load(open(os.path.join(job, "spec.json")))
+    if spec.get("engine") == "threejs":   # Ordinary, Explained (2 Jan 2027): three.js on the Mac GPU, same frames and labels.json
+        r = subprocess.run([NODE, os.path.join(BASE, "webkit", "shotplan.mjs"), job], cwd=os.path.join(BASE, "webkit"),
+                           capture_output=True, text=True, env=dict(os.environ, PATH=os.path.dirname(NODE) + ":/usr/bin:/bin"))
+        if r.returncode:
+            raise RuntimeError("three.js shotplan failed: " + (r.stderr or r.stdout)[-400:])
+        n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
+        log(job, f"render done (three.js): {n} frames in {(time.time() - t) / 60:.1f} min")
+        return n
     if spec.get("formula"):   # Shorts formula (29 Dec): shot plan, own cameras, tracked labels
         sh([BLENDER, "-b", blend, "--python", os.path.join(BASE, "worker", "shotplan.py"), "--", job])
         n = len(glob.glob(os.path.join(frames, "f_*.jpg")))
