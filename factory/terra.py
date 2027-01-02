@@ -97,6 +97,8 @@ def join_with_dissolves(clips, durs, out):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", out])
 
 
+DESC_ANIMALS = (r"\bbirds?\b", r"birdsong", r"\bowls?\b", r"crickets?", r"\bfrogs?\b", r"insects?", r"chirp", r"cicadas?", r"wildlife")
+
 # ---------- sound ----------
 NOT_FIELD = ("podcast", "episode", "edition", "music", "song", "isrc", "album", "remix", "speech", "talk", "interview",
              "radio", "lecture", "poem", "reading", "librivox", "news", "voice", "spoken", "orchestra", "piano", "guitar",
@@ -220,17 +222,44 @@ def mix_sound(sp, work, total):
     pre = os.path.join(work, "premix.wav")
     sh(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex",
         f"{''.join(f'[{i}:a]' for i in range(len(layers)))}{mix}afade=t=in:d=5,afade=t=out:st={total - 10}:d=10[a]",
-        "-map", "[a]", "-ar", "48000", pre])
-    # two-pass loudness normalisation, aiming 1 dB under the peak limit so the AAC encode stays inside it
-    m = subprocess.run(["ffmpeg", "-i", pre, "-af", f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:print_format=json", "-f", "null", "-"], capture_output=True, text=True).stderr
-    j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
+        "-map", "[a]", "-ar", "48000", "-c:a", "pcm_f32le", pre])   # float: summed layers must not clip before mastering
     out = os.path.join(work, "sound.wav")
-    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", pre, "-af",
-        f"loudnorm=I={lo}:TP={tp - 1}:LRA=7:measured_I={j['input_i']}:measured_TP={j['input_tp']}:measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:linear=true,alimiter=limit={10 ** ((tp - 1.5) / 20):.4f}:level=disabled",
-        "-ar", "48000", out])
+    master(pre, out, lo, tp)
     log(f"INFO  sound: {len(layers)} layers")
     return out, credits
 
+
+
+def _measure(path):
+    """Integrated loudness and true peak, measured on an AAC encode like the one YouTube gets."""
+    enc = path + ".m4a"
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-c:a", "aac", "-b:a", "192k", enc])
+    r = subprocess.run(["ffmpeg", "-i", enc, "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+    I = re.findall(r"I:\s+(-?[\d.]+) LUFS", r); P = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", r)
+    os.remove(enc)
+    return float(I[-1]), float(P[-1])
+
+
+def master(pre, out, lo=-19, tp=-3):
+    """Loudness to `lo` LUFS with true peak under `tp` dBTP after AAC (fix 2 Jan 2027: thunder and fire
+    transients went up to +2.9 dBTP because the old limiter worked on samples, not true peaks).
+    Gain, then a 4x oversampled limiter; measured on the encode and corrected up to 4 times."""
+    gain = 0.0
+    m = subprocess.run(["ffmpeg", "-i", pre, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
+    gain = lo - float(re.findall(r"I:\s+(-?[\d.]+) LUFS", m)[-1])
+    ceil = tp - 2.0
+    for _ in range(4):
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", pre, "-af",
+            f"volume={gain:.2f}dB,aresample=192000,alimiter=limit={10 ** (ceil / 20):.4f}:attack=1:release=60:level=disabled,aresample=48000",
+            "-ar", "48000", out])
+        I, P = _measure(out)
+        if abs(I - lo) <= 0.5 and P <= tp + 0.5:
+            break
+        gain += lo - I
+        if P > tp + 0.5:
+            ceil -= (P - tp) + 0.3
+    log(f"INFO  master: {I:.1f} LUFS, {P:.1f} dBTP (gain {gain:+.1f} dB, ceiling {ceil:.1f} dB)")
+    return out
 
 # ---------- finishing ----------
 def finish(video, sound, sp, out):
@@ -305,6 +334,8 @@ def qc(path, sp):
     res.append(("Title keyword first, max 60 chars", title.lower().startswith(sp["keyword"].lower()) and len(title) <= 60, f"{len(title)} chars"))
     res.append(("1-3 hashtags", 1 <= len(sp["hashtags"]) <= 3, str(len(sp["hashtags"]))))
     res.append(("Description starts with keyword", sp["description"][0].lower().startswith(sp["keyword"].lower()), ""))
+    bad = sorted({w for w in DESC_ANIMALS if re.search(w, re.sub(r"\bno birds?\b", "", " ".join(sp["description"]), flags=re.I), re.I)})   # Shiraz: as few animal sounds as possible
+    res.append(("Description names no animals", not bad, ", ".join(bad)))
     return res
 
 

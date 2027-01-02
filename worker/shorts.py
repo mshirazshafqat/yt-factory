@@ -327,7 +327,7 @@ def deliver(job, path, sheet, spec, results):
     sp_public = {k: v for k, v in spec.items() if k not in ("licences_csv",)}
     # Shiraz, 29 Dec: no approval step. A video that passes the quality gate uploads as soon
     # as it is rendered; one that fails stays CHECK for a fix.
-    desc = head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp_public, indent=1)
+    desc = head + human + "\n\n" + C.pack_spec(sp_public)
     if failed:
         C.set_state(cal, ev, "CHECK", extra_desc=desc)
     else:

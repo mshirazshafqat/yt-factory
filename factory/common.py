@@ -1,4 +1,5 @@
 """Shared helpers. Logs are public: never print tokens, IDs, emails, names or API bodies."""
+import http.client
 import json, os, re, time, urllib.parse, urllib.request, urllib.error
 
 UA = {"User-Agent": "yt-factory/1.0 (+https://github.com/mshirazshafqat/yt-factory)"}
@@ -29,6 +30,18 @@ def token(env_name):
     return r["access_token"]
 
 
+def _refresh_for(tok):
+    """The env name whose cached token is `tok`, refreshed; None if `tok` is not one of ours."""
+    for name, (t, _) in list(_tokens.items()):
+        if t == tok:
+            _tokens.pop(name, None)
+            try:
+                return token(name)
+            except Exception:
+                return None
+    return None
+
+
 def ws():
     return token("GOOGLE_REFRESH_TOKEN_WORKSPACE")
 
@@ -54,10 +67,17 @@ def api(method, url, tok, body=None, params=None, ctype="application/json", raw=
                 reason = json.loads(e.read()).get("error", {}).get("errors", [{}])[0].get("reason", "unknown")
             except Exception:
                 pass
+            if e.code == 401 and tok and attempt < 3:
+                # A cached access token can be refused early: get a fresh one and try again (fix 2 Jan 2027).
+                fresh = _refresh_for(tok)
+                if fresh:
+                    tok = fresh; r.add_header("Authorization", f"Bearer {tok}")
+                    time.sleep(2); continue
             if e.code in (429, 500, 502, 503, 504) and attempt < 3:
                 time.sleep(5 * (attempt + 1)); continue
             raise ApiError(f"HTTP {e.code} ({reason})")
-        except urllib.error.URLError:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError):
+            # URLError, read timeouts and dropped connections ("Remote end closed connection") all retry.
             if attempt < 3:
                 time.sleep(5 * (attempt + 1)); continue
             raise ApiError("network error")
@@ -196,7 +216,35 @@ def spec(ev):
         return None
     raw = d.split(SPEC_MARK, 1)[1]
     raw = re.sub(r"<[^>]+>", "", raw).replace("&quot;", '"').replace("&amp;", "&").replace("&nbsp;", " ")
-    return json.loads(raw.strip())
+    try:
+        return json.loads(raw.strip())
+    except ValueError:
+        # A cut-off spec (calendar notes hold at most 8,192 characters) must not stop an upload:
+        # the upload itself reads metadata.json from Drive. Keep the fields we can still read.
+        out = {"_broken": True}
+        for k in ("channel", "slug", "title", "keyword", "event_id"):
+            m = re.search(r'"%s"\s*:\s*"([^"]*)"' % k, raw)
+            if m:
+                out[k] = m.group(1)
+        return out
+
+
+# Build-only fields: the job folder keeps them; the calendar notes do not need them.
+# (Terra footage and sound fields stay: GitHub needs them to produce a video again after CHECK.)
+SPEC_BUILD_ONLY = ("labels", "shots", "words", "frames", "accents", "glow", "licences_csv")
+SPEC_MAX_CHARS = 5000
+
+
+def pack_spec(sp):
+    """The spec block written into calendar notes: small enough to never be cut off."""
+    slim = {k: v for k, v in sp.items() if k not in SPEC_BUILD_ONLY}
+    txt = json.dumps(slim, indent=1)
+    if len(txt) > SPEC_MAX_CHARS:
+        txt = json.dumps(slim, separators=(",", ":"))
+    if len(txt) > SPEC_MAX_CHARS:
+        slim = {k: slim[k] for k in ("channel", "slug", "event_id", "title", "keyword", "category", "hashtags", "tags") if k in slim}
+        txt = json.dumps(slim, separators=(",", ":"))
+    return SPEC_MARK + "\n" + txt
 
 
 def human_part(ev):

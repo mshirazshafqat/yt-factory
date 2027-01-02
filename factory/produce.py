@@ -66,7 +66,7 @@ def main():
                     f"Quality gate: {'all checks passed' if not failed else str(len(failed)) + ' check(s) failed, see qc-report.txt'}\n"
                     f"To approve, rename this event so it starts with APPROVED.\n\n")
             human = re.sub(r"^Drive folder:.*?\n\n", "", C.human_part(ev), flags=re.S)
-            desc = head + human + "\n\n" + C.SPEC_MARK + "\n" + json.dumps(sp, indent=1)
+            desc = head + human + "\n\n" + C.pack_spec(sp)
             if failed:
                 C.set_state(cal, ev, "CHECK", extra_desc=desc)
             else:   # no approval step: upload once made, spaced from the channel's last upload

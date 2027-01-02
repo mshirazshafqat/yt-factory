@@ -49,12 +49,21 @@ def playlists(tok):
 
 
 def members(tok, pid):
-    d = C.api("GET", f"{YT}/playlistItems", tok, params={"part": "snippet", "playlistId": pid, "maxResults": 50})
-    return {it["snippet"]["resourceId"]["videoId"] for it in d.get("items", [])}
+    out, page = set(), None
+    while True:
+        p = {"part": "snippet", "playlistId": pid, "maxResults": 50}
+        if page:
+            p["pageToken"] = page
+        d = C.api("GET", f"{YT}/playlistItems", tok, params=p)
+        out |= {it["snippet"]["resourceId"]["videoId"] for it in d.get("items", [])}
+        page = d.get("nextPageToken")
+        if not page:
+            return out
 
 
 def main():
     import os
+    failures = 0
     for ch, themes in THEMES.items():
         if not os.environ.get(C.CHANNEL_TOKEN[ch]):
             continue
@@ -66,17 +75,25 @@ def main():
             if len(match) < MIN_VIDEOS:
                 C.log(f"INFO  {ch}: '{title}' has {len(match)} video(s), waiting for {MIN_VIDEOS}")
                 continue
-            pid = have.get(title)
-            if not pid:
-                pid = C.api("POST", f"{YT}/playlists?part=snippet,status", tok, {
-                    "snippet": {"title": title, "description": f"{title}. New videos are added as they come out."},
-                    "status": {"privacyStatus": "public"}})["id"]
-                C.log(f"OK    {ch}: created playlist '{title}'")
-            inside = members(tok, pid)
-            for v, t in match:
-                if v not in inside:
-                    C.api("POST", f"{YT}/playlistItems?part=snippet", tok, {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": v}}})
-                    C.log(f"OK    {ch}: added to '{title}'")
+            try:
+                pid = have.get(title)
+                if not pid:
+                    pid = C.api("POST", f"{YT}/playlists?part=snippet,status", tok, {
+                        "snippet": {"title": title, "description": f"{title}. New videos are added as they come out."},
+                        "status": {"privacyStatus": "public"}})["id"]
+                    C.log(f"OK    {ch}: created playlist '{title}'")
+                    inside = set()   # a brand-new playlist can answer 404 for a while (fix 2 Jan 2027)
+                else:
+                    inside = members(tok, pid)
+                for v, t in match:
+                    if v not in inside:
+                        C.api("POST", f"{YT}/playlistItems?part=snippet", tok, {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": v}}})
+                        C.log(f"OK    {ch}: added to '{title}'")
+            except C.ApiError as e:   # one playlist failing must not stop the others
+                failures += 1
+                C.log(f"FAIL  {ch}: '{title}': {e}")
+    if failures:
+        raise SystemExit(f"{failures} playlist step(s) failed")
 
 
 if __name__ == "__main__":
