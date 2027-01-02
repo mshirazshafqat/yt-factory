@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;overflow:hidden}</style>
+<script type="importmap">{"imports":{"three":"/w/node_modules/three/build/three.module.js","three/addons/":"/w/node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from "three";
+import { look } from "/w/look.js";
+const q = new URLSearchParams(location.search), W = +q.get("w"), H = +q.get("h");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+const gl = renderer.getContext(); const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+window.__gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "unknown";
+const ctx = look(renderer, W, H);
+const mod = await import("/w/" + q.get("scene"));
+await mod.setup(ctx);
+const V = new THREE.Vector3(), box = new THREE.Box3();
+function setCam(cam) {   // cam: {pos:[x,y,z], look:[x,y,z], lens: mm}; Blender lens on a 36 mm sensor across the long side
+  ctx.camera.position.fromArray(cam.pos);
+  ctx.camera.fov = 2 * Math.atan(18 / (cam.lens || 45)) * 180 / Math.PI;
+  ctx.camera.updateProjectionMatrix(); ctx.camera.lookAt(V.fromArray(cam.look));
+  ctx.camera.updateMatrixWorld(true);
+}
+function project(labels) {   // [{obj, offset}] -> [{x, y} | null], obj = name or name prefix
+  ctx.scene.updateMatrixWorld(true);
+  return labels.map(lb => {
+    const objs = []; ctx.scene.traverse(o => { if (o.name && (o.name === lb.obj || o.name.startsWith(lb.obj))) objs.push(o); });
+    if (!objs.length) return null;
+    box.makeEmpty(); objs.forEach(o => box.expandByObject(o));
+    const p = box.getCenter(new THREE.Vector3()).add(V.fromArray(lb.offset || [0, 0, 0]));
+    const inFront = p.clone().applyMatrix4(ctx.camera.matrixWorldInverse).z < 0;
+    p.project(ctx.camera);
+    return inFront ? { x: Math.round((p.x + 1) / 2 * W), y: Math.round((1 - p.y) / 2 * H) } : null;
+  });
+}
+window.__frame = (t, cam, labels, fmt) => {
+  mod.render(t, ctx); if (cam) setCam(cam);
+  const pts = labels ? project(labels) : [];
+  ctx.draw();
+  const type = fmt === "jpeg" ? "image/jpeg" : "image/png";
+  return { img: renderer.domElement.toDataURL(type, 0.95).split(",")[1], pts };
+};
+window.__names = () => { const n = []; ctx.scene.traverse(o => o.name && n.push(o.name)); return n; };
+window.__ready = true;
+</script></body></html>

@@ -1,0 +1,7 @@
+{
+  "name": "ytf-webkit",
+  "private": true,
+  "type": "module",
+  "description": "YT Factory three.js renderer: deterministic frames from headless Chrome",
+  "dependencies": { "three": "0.171.0", "puppeteer-core": "23.11.1" }
+}
